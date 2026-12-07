@@ -113,391 +113,291 @@
 </head>
 <body class="netlify-dock-offset min-h-screen flex flex-col font-sans antialiased selection:bg-forest-100 selection:text-forest-900">
 
+  <!-- 隠しファイルインプット（カメラ撮影・写真選択・JSON復元用） -->
+  <input id="camera-file-input" type="file" accept="image/*" capture="environment" class="hidden" />
+  <input id="editor-photo-input" type="file" accept="image/*" class="hidden" />
+  <input id="backup-file-input" type="file" accept=".json,application/json" class="hidden" />
+
   <!-- =========================================================
-       コンパクトヘッダー（上部は情報表示＆サブ操作に限定）
+       ヘッダー＆月別フィルタピル
   ========================================================== -->
-  <header class="sticky top-0 z-20 bg-surface/95 backdrop-blur-md border-b border-borderWarm pt-safe-top">
-    <div class="max-w-2xl lg:max-w-6xl mx-auto px-4 pb-2.5">
-      <div class="flex items-center justify-between gap-3">
-        <!-- アプリタイトル＆同期ステータス -->
-        <div class="flex items-center gap-2.5 min-w-0">
-          <div class="w-10 h-10 rounded-xl bg-forest-800 text-white flex items-center justify-center shadow-sm shrink-0">
-            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5l-2-1.5L13 21l-2-1.5L9 21l-2-1.5L5 21V5a2 2 0 012-2h10a2 2 0 012 2v16z" />
-            </svg>
-          </div>
-          <div class="min-w-0">
-            <div class="flex items-center gap-1.5">
-              <h1 class="text-base sm:text-lg font-extrabold tracking-tight text-slate-900 truncate">レシート帳</h1>
-              <span id="sync-dot" class="w-2 h-2 rounded-full bg-sky-500 shrink-0" title="保存ステータス"></span>
-            </div>
-            <p id="sync-status-text" class="text-[11px] font-medium text-slate-500 truncate">ローカル自動保存モード</p>
-          </div>
+  <header class="sticky top-0 z-30 bg-surface/95 backdrop-blur-md border-b border-borderWarm pt-safe-top">
+    <div class="max-w-6xl mx-auto px-4 py-2.5 flex items-center justify-between gap-2">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <div class="w-9 h-9 rounded-xl bg-forest-800 text-white flex items-center justify-center font-extrabold text-sm shrink-0 shadow-xs">
+          ¥
         </div>
-
-        <!-- 右上サブボタン：手動追加・同期/設定 -->
-        <div class="flex items-center gap-2 shrink-0">
-          <button id="btn-manual-add" type="button"
-            class="min-h-[40px] px-3.5 rounded-xl bg-forest-50 hover:bg-forest-100 active:scale-95 text-forest-800 text-xs sm:text-sm font-bold flex items-center gap-1 transition">
-            <span>＋ 手動</span>
-          </button>
-          <button id="btn-account" type="button" aria-label="設定と同期"
-            class="min-h-[40px] min-w-[40px] px-2.5 rounded-xl bg-surface hover:bg-canvas border border-borderWarm active:scale-95 text-slate-700 text-xs font-bold flex items-center justify-center gap-1.5 transition">
-            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
-            </svg>
-            <span class="hidden sm:inline">同期・設定</span>
-          </button>
+        <div class="min-w-0">
+          <div class="flex items-center gap-1.5">
+            <h1 class="text-sm sm:text-base font-extrabold text-slate-900 truncate">レシート帳</h1>
+            <span id="sync-dot" class="w-2 h-2 rounded-full bg-sky-500 shrink-0"></span>
+          </div>
+          <p id="sync-status-text" class="text-[11px] font-medium text-slate-500 truncate">ローカル自動保存モード</p>
         </div>
       </div>
 
-      <!-- 月別フィルタピル -->
-      <div id="month-pills" class="mt-2.5 flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
-        <!-- JSで動的生成 -->
+      <div class="flex items-center gap-2 shrink-0">
+        <button id="btn-manual-add" type="button"
+          class="min-h-[38px] px-3 rounded-xl bg-forest-50 hover:bg-forest-100 text-forest-900 text-xs font-extrabold transition">
+          + 手動
+        </button>
+        <button id="btn-account" type="button" aria-label="同期・アプリ設定"
+          class="w-9 h-9 rounded-xl bg-canvas hover:bg-borderWarm/70 border border-borderWarm text-slate-700 flex items-center justify-center text-sm font-bold transition">
+          ⚙
+        </button>
       </div>
+    </div>
+
+    <!-- 月別フィルター横スクロール -->
+    <div class="max-w-6xl mx-auto px-4 pb-2.5">
+      <div id="month-pills" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar"></div>
     </div>
   </header>
 
   <!-- =========================================================
        メインコンテンツ
   ========================================================== -->
-  <main class="flex-1 w-full max-w-2xl lg:max-w-6xl mx-auto px-4 pt-4 main-bottom-space space-y-4">
+  <main class="flex-1 max-w-6xl w-full mx-auto px-4 pt-4 main-bottom-space space-y-4">
 
-    <!-- 下書き復元バナー（未保存の編集データがあるときのみ表示） -->
-    <div id="draft-banner" class="hidden rounded-2xl bg-amber-50 border border-amber-200 p-3.5 flex items-center justify-between gap-3">
+    <!-- 未完了下書き復元バナー -->
+    <div id="draft-banner" class="hidden rounded-2xl bg-amber-50 border border-amber-200 px-4 py-3 flex items-center justify-between gap-3 shadow-xs">
       <div class="min-w-0">
-        <p class="text-xs font-bold text-amber-900">保存途中のレシートがあります</p>
-        <p id="draft-banner-detail" class="text-[11px] text-amber-700 truncate mt-0.5"></p>
+        <p class="text-xs font-extrabold text-amber-900">保存されていない入力があります</p>
+        <p id="draft-banner-detail" class="text-[11px] text-amber-800 truncate mt-0.5"></p>
       </div>
-      <div class="flex items-center gap-1.5 shrink-0">
-        <button id="btn-restore-draft" type="button" class="px-3 py-1.5 rounded-lg bg-amber-600 text-white text-xs font-bold">再開</button>
-        <button id="btn-discard-draft" type="button" class="px-2.5 py-1.5 rounded-lg bg-amber-100 text-amber-800 text-xs font-bold">破棄</button>
+      <div class="flex items-center gap-2 shrink-0">
+        <button id="btn-discard-draft" type="button" class="px-2.5 py-1.5 rounded-xl bg-white/80 text-xs font-bold text-amber-900 border border-amber-200">破棄</button>
+        <button id="btn-restore-draft" type="button" class="px-3 py-1.5 rounded-xl bg-amber-600 text-white text-xs font-bold">再開</button>
       </div>
     </div>
 
-    <!-- 合計サマリーカード -->
-    <section aria-label="合計サマリー" class="rounded-3xl bg-gradient-to-br from-forest-900 to-forest-800 text-white p-5 shadow-md">
-      <div class="flex items-start justify-between gap-3">
+    <!-- サマリーカード -->
+    <section class="rounded-3xl bg-gradient-to-br from-forest-900 via-forest-800 to-forest-700 text-white p-5 shadow-md space-y-4">
+      <div class="flex items-start justify-between gap-2">
         <div>
-          <p id="summary-period-label" class="text-xs font-medium text-forest-100/90">すべての期間 の合計（税込）</p>
+          <p id="summary-period-label" class="text-xs font-semibold text-forest-100">すべての期間 の合計（税込）</p>
           <p id="summary-total-amount" class="text-3xl sm:text-4xl font-extrabold tracking-tight mt-1">¥0</p>
         </div>
-        <div class="text-right shrink-0">
+        <div class="text-right space-y-1">
           <span id="summary-total-count" class="inline-block px-2.5 py-1 rounded-full bg-white/15 text-xs font-bold">0件</span>
-          <p id="summary-invoice-count" class="text-[11px] text-forest-100/80 mt-2">インボイス済: 0 / 0件</p>
+          <p id="summary-invoice-count" class="text-[11px] text-forest-100 font-medium">インボイス済: 0 / 0件</p>
         </div>
       </div>
 
-      <!-- 3区分内訳（カード / 現金・PayPay / 税金関係） -->
-      <div class="grid grid-cols-3 gap-2 sm:gap-3 mt-4 pt-3.5 border-t border-white/15">
-        <div class="rounded-2xl bg-white/10 p-2.5 sm:p-3">
-          <div class="flex items-center justify-between gap-1 text-[11px] text-forest-100">
-            <span class="truncate">カード</span>
-            <span id="summary-card-count" class="shrink-0 opacity-80">0件</span>
+      <div class="grid grid-cols-3 gap-2 pt-1">
+        <div class="rounded-2xl bg-white/10 px-3 py-2.5">
+          <div class="flex items-center justify-between text-[11px] text-forest-100 font-semibold">
+            <span>カード</span>
+            <span id="summary-card-count">0件</span>
           </div>
-          <p id="summary-card-amount" class="text-sm sm:text-lg font-extrabold mt-1 truncate">¥0</p>
+          <p id="summary-card-amount" class="text-sm sm:text-base font-extrabold mt-0.5">¥0</p>
         </div>
-        <div class="rounded-2xl bg-white/10 p-2.5 sm:p-3">
-          <div class="flex items-center justify-between gap-1 text-[11px] text-forest-100">
-            <span class="truncate">現金・PayPay</span>
-            <span id="summary-cash-count" class="shrink-0 opacity-80">0件</span>
+        <div class="rounded-2xl bg-white/10 px-3 py-2.5">
+          <div class="flex items-center justify-between text-[11px] text-forest-100 font-semibold">
+            <span>現金・PayPay</span>
+            <span id="summary-cash-count">0件</span>
           </div>
-          <p id="summary-cash-amount" class="text-sm sm:text-lg font-extrabold mt-1 truncate">¥0</p>
+          <p id="summary-cash-amount" class="text-sm sm:text-base font-extrabold mt-0.5">¥0</p>
         </div>
-        <div class="rounded-2xl bg-amber-400/15 border border-amber-300/35 p-2.5 sm:p-3">
-          <div class="flex items-center justify-between gap-1 text-[11px] text-amber-200">
-            <span class="truncate font-semibold">税金関係</span>
-            <span id="summary-tax-count" class="shrink-0 opacity-90">0件</span>
+        <div class="rounded-2xl bg-white/10 px-3 py-2.5">
+          <div class="flex items-center justify-between text-[11px] text-amber-200 font-semibold">
+            <span>税金関係</span>
+            <span id="summary-tax-count">0件</span>
           </div>
-          <p id="summary-tax-amount" class="text-sm sm:text-lg font-extrabold text-amber-100 mt-1 truncate">¥0</p>
+          <p id="summary-tax-amount" class="text-sm sm:text-base font-extrabold text-amber-100 mt-0.5">¥0</p>
         </div>
       </div>
     </section>
 
-    <!-- =========================================================
-         ビュー1：レシート一覧（カード表示 / PCテーブル表示）
-    ========================================================== -->
-    <section id="view-list" class="space-y-3.5">
-      <!-- フィルタ＆検索＆表示切替パネル -->
-      <div class="rounded-3xl bg-surface border border-borderWarm p-3.5 shadow-sm space-y-3 lg:space-y-0 lg:flex lg:items-center lg:gap-3">
-        <!-- 区分タブ -->
-        <div id="payment-filter-tabs" class="grid grid-cols-4 gap-1 p-1 rounded-2xl bg-canvas shrink-0 lg:w-72">
+    <!-- 一覧ビュー -->
+    <section id="view-list" class="space-y-3">
+      <!-- 区分フィルタ＆検索・科目・表示切替 -->
+      <div class="rounded-2xl bg-surface border border-borderWarm p-3 space-y-2.5 shadow-2xs">
+        <div id="payment-filter-tabs" class="grid grid-cols-4 gap-1 p-1 rounded-xl bg-canvas">
           <button type="button" data-filter="ALL" class="filter-tab min-h-[38px] rounded-xl text-xs font-bold bg-forest-800 text-white shadow-sm transition">すべて</button>
           <button type="button" data-filter="CARD" class="filter-tab min-h-[38px] rounded-xl text-xs font-bold text-slate-600 hover:text-slate-900 transition">カード</button>
           <button type="button" data-filter="CASH_QR" class="filter-tab min-h-[38px] rounded-xl text-xs font-bold text-slate-600 hover:text-slate-900 transition">現金・QR</button>
           <button type="button" data-filter="TAX" class="filter-tab min-h-[38px] rounded-xl text-xs font-bold text-amber-700 hover:text-amber-900 transition">税金</button>
         </div>
 
-        <!-- 検索ボックス -->
-        <div class="relative flex-1">
-          <svg class="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-          </svg>
+        <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
           <input id="search-input" type="search" placeholder="店名・メモ・インボイス番号で検索"
-            class="w-full min-h-[42px] pl-10 pr-3.5 py-2 rounded-2xl bg-canvas border border-borderWarm text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-forest-600/25 focus:border-forest-600" />
-        </div>
-
-        <!-- 勘定科目＆表示切替（表/カード） -->
-        <div class="flex items-center gap-2 shrink-0">
-          <select id="category-filter" aria-label="勘定科目で絞り込み"
-            class="flex-1 lg:w-44 min-h-[42px] px-3 py-2 rounded-2xl bg-canvas border border-borderWarm text-sm font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-forest-600/25 focus:border-forest-600">
-            <option value="ALL">すべての勘定科目</option>
-          </select>
-
-          <div class="inline-flex p-1 rounded-2xl bg-canvas border border-borderWarm shrink-0">
-            <button id="btn-view-table" type="button" title="表（テーブル）表示"
-              class="min-h-[34px] px-2.5 rounded-xl text-xs font-bold flex items-center gap-1 transition">
-              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M3 10h18M3 14h18M3 6h18M3 18h18" />
-              </svg>
-              <span>表</span>
-            </button>
-            <button id="btn-view-card" type="button" title="カード表示"
-              class="min-h-[34px] px-2.5 rounded-xl text-xs font-bold flex items-center gap-1 transition">
-              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M4 6a2 2 0 012-2h12a2 2 0 012 2v4a2 2 0 01-2 2H6a2 2 0 01-2-2V6zm0 10a2 2 0 012-2h12a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2z" />
-              </svg>
-              <span>カード</span>
-            </button>
+            class="flex-1 min-h-[42px] px-3.5 py-2 rounded-xl bg-canvas border border-borderWarm text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-forest-600/25 focus:border-forest-600" />
+          <div class="flex items-center gap-2">
+            <select id="category-filter"
+              class="flex-1 sm:w-44 min-h-[42px] px-3 py-2 rounded-xl bg-canvas border border-borderWarm text-xs sm:text-sm font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-forest-600/25 focus:border-forest-600"></select>
+            <div class="flex items-center p-1 rounded-xl bg-canvas border border-borderWarm shrink-0">
+              <button id="btn-view-table" type="button" class="min-h-[34px] px-2.5 rounded-xl text-xs font-bold flex items-center gap-1 text-slate-600 hover:text-slate-900 transition">表</button>
+              <button id="btn-view-card" type="button" class="min-h-[34px] px-2.5 rounded-xl text-xs font-bold flex items-center gap-1 bg-forest-800 text-white shadow-xs transition">カード</button>
+            </div>
           </div>
         </div>
       </div>
 
       <!-- 空状態 -->
-      <div id="empty-state" class="hidden rounded-3xl bg-surface border border-borderWarm p-8 sm:p-12 text-center shadow-sm">
-        <div class="w-14 h-14 rounded-2xl bg-forest-50 text-forest-700 flex items-center justify-center mx-auto">
-          <svg class="w-7 h-7" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z" />
-            <path stroke-linecap="round" stroke-linejoin="round" d="M15 13a3 3 0 11-6 0 3 3 0 016 0z" />
-          </svg>
-        </div>
-        <h2 class="text-base font-extrabold text-slate-900 mt-4">まだレシートがありません</h2>
-        <p class="text-xs sm:text-sm text-slate-500 mt-1.5 max-w-md mx-auto leading-relaxed">
-          画面下の大きな「撮影・追加」ボタンからレシートや納付書を撮ると、AIが自動で日付・店名・金額・勘定科目をリスト化します。
-        </p>
+      <div id="empty-state" class="hidden rounded-3xl bg-surface border border-borderWarm p-10 text-center space-y-2">
+        <p class="text-sm font-extrabold text-slate-800">まだレシートがありません</p>
+        <p class="text-xs text-slate-500">下の「撮影・追加」からレシートや領収書を撮ると、AIが自動で項目を読み取ります。</p>
       </div>
 
-      <!-- カード一覧コンテナ -->
+      <!-- カード一覧 -->
       <div id="receipt-cards-container" class="space-y-2.5"></div>
 
-      <!-- PCテーブル一覧コンテナ -->
-      <div id="receipt-table-container" class="hidden rounded-3xl bg-surface border border-borderWarm shadow-sm overflow-hidden">
-        <div class="overflow-x-auto">
-          <table class="w-full text-left border-collapse">
-            <thead>
-              <tr class="bg-canvas/80 border-b border-borderWarm text-[11px] font-bold text-slate-500 uppercase tracking-wider">
-                <th class="py-3 pl-4 pr-2 w-14">画像</th>
-                <th class="py-3 px-3 whitespace-nowrap">日付</th>
-                <th class="py-3 px-3">店名・メモ</th>
-                <th class="py-3 px-3 whitespace-nowrap">区分</th>
-                <th class="py-3 px-3 whitespace-nowrap">勘定科目</th>
-                <th class="py-3 px-3 whitespace-nowrap">支払・税率</th>
-                <th class="py-3 px-3 whitespace-nowrap">インボイス</th>
-                <th class="py-3 px-3 text-right whitespace-nowrap">金額（税込）</th>
-                <th class="py-3 pl-2 pr-4 text-center whitespace-nowrap w-16">操作</th>
-              </tr>
-            </thead>
-            <tbody id="receipt-table-body" class="divide-y divide-borderWarm text-sm"></tbody>
-          </table>
-        </div>
+      <!-- テーブル一覧（PC向け） -->
+      <div id="receipt-table-container" class="hidden rounded-2xl bg-surface border border-borderWarm overflow-x-auto shadow-2xs">
+        <table class="w-full text-left border-collapse">
+          <thead>
+            <tr class="border-b border-borderWarm bg-canvas/80 text-[11px] font-bold text-slate-500">
+              <th class="py-3 pl-4 pr-2">画像</th>
+              <th class="py-3 px-3">日付</th>
+              <th class="py-3 px-3">店名・支払先 / メモ</th>
+              <th class="py-3 px-3">区分</th>
+              <th class="py-3 px-3">勘定科目</th>
+              <th class="py-3 px-3">支払 / 税率</th>
+              <th class="py-3 px-3">インボイス</th>
+              <th class="py-3 px-3 text-right">金額</th>
+              <th class="py-3 pl-2 pr-4 text-center">操作</th>
+            </tr>
+          </thead>
+          <tbody id="receipt-table-body" class="divide-y divide-borderWarm text-sm"></tbody>
+        </table>
       </div>
     </section>
 
-    <!-- =========================================================
-         ビュー2：集計・レポート（PCは2列グリッド）
-    ========================================================== -->
+    <!-- 集計ビュー -->
     <section id="view-analytics" class="hidden space-y-4">
-      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <!-- 決済・税金区分ごとの集計 -->
-        <div class="rounded-3xl bg-surface border border-borderWarm p-5 shadow-sm">
-          <div class="flex items-center justify-between gap-2 mb-4">
-            <h2 class="text-sm sm:text-base font-extrabold text-slate-900">決済・税金区分ごとの集計</h2>
-            <span class="px-2.5 py-1 rounded-full bg-forest-50 text-forest-800 text-[11px] font-bold">PayPayは現金／税金は別まとめ</span>
-          </div>
-          <div id="analytics-payment-list" class="space-y-3.5"></div>
-        </div>
-
-        <!-- 勘定科目別の内訳 -->
-        <div class="rounded-3xl bg-surface border border-borderWarm p-5 shadow-sm">
-          <div class="flex items-center justify-between gap-2 mb-4">
-            <h2 class="text-sm sm:text-base font-extrabold text-slate-900">勘定科目別の内訳</h2>
-            <span class="text-[11px] font-semibold text-slate-400">金額が大きい順</span>
-          </div>
-          <div id="analytics-category-list" class="space-y-3"></div>
-        </div>
+      <div class="rounded-2xl bg-surface border border-borderWarm p-4 space-y-3.5">
+        <h2 class="text-sm font-extrabold text-slate-900">区分別集計</h2>
+        <div id="analytics-payment-list" class="space-y-3"></div>
       </div>
 
-      <!-- 税率別・インボイス別サマリー -->
-      <div class="rounded-3xl bg-surface border border-borderWarm p-5 shadow-sm">
-        <h2 class="text-sm sm:text-base font-extrabold text-slate-900 mb-3.5">税率・インボイス登録の内訳</h2>
+      <div class="rounded-2xl bg-surface border border-borderWarm p-4 space-y-3.5">
+        <h2 class="text-sm font-extrabold text-slate-900">勘定科目別集計</h2>
+        <div id="analytics-category-list" class="space-y-2.5"></div>
+      </div>
+
+      <div class="rounded-2xl bg-surface border border-borderWarm p-4 space-y-3">
+        <h2 class="text-sm font-extrabold text-slate-900">消費税率別集計</h2>
         <div id="analytics-tax-grid" class="grid grid-cols-2 sm:grid-cols-4 gap-2.5"></div>
       </div>
     </section>
+
   </main>
 
-  <!-- 隠しファイル入力（カメラ／写真ライブラリ両対応） -->
-  <input id="camera-file-input" type="file" accept="image/*" class="hidden" />
-  <input id="editor-photo-input" type="file" accept="image/*" class="hidden" />
-  <input id="backup-file-input" type="file" accept="application/json,.json" class="hidden" />
-
   <!-- =========================================================
-       画面下部固定ボトムバー（Thumb-Zone：親指操作に完全最適化）
+       下部固定ナビゲーションバー
   ========================================================== -->
-  <nav id="bottom-nav-bar" aria-label="メイン操作バー" class="fixed bottom-0 inset-x-0 z-30 bg-surface/95 backdrop-blur-lg border-t border-borderWarm shadow-[0_-4px_20px_rgba(15,23,42,0.06)] pb-safe-bottom transition-all">
-    <div class="max-w-2xl lg:max-w-4xl mx-auto px-3 pt-2.5 flex items-center justify-between gap-2">
-      <!-- 一覧タブ -->
-      <button id="nav-btn-list" type="button"
-        class="min-h-[50px] min-w-[60px] px-3 rounded-2xl bg-forest-50 text-forest-800 flex flex-col items-center justify-center gap-0.5 active:scale-95 transition">
-        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 10h16M4 14h16M4 18h16" />
-        </svg>
-        <span class="text-[11px] font-bold">一覧</span>
+  <nav id="bottom-nav-bar" class="fixed bottom-0 inset-x-0 z-30 bg-surface/95 backdrop-blur-md border-t border-borderWarm px-3 pt-2 pb-safe-bottom">
+    <div class="max-w-xl mx-auto flex items-center justify-around gap-2">
+      <button id="nav-btn-list" type="button" class="min-h-[50px] min-w-[60px] px-3 rounded-2xl bg-forest-50 text-forest-800 flex flex-col items-center justify-center gap-0.5 active:scale-95 transition">
+        <span class="text-xs font-extrabold">一覧</span>
       </button>
-
-      <!-- 集計タブ -->
-      <button id="nav-btn-analytics" type="button"
-        class="min-h-[50px] min-w-[60px] px-3 rounded-2xl text-slate-500 hover:bg-canvas flex flex-col items-center justify-center gap-0.5 active:scale-95 transition">
-        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" d="M11 3.055A9.001 9.001 0 1020.945 13H11V3.055z" />
-          <path stroke-linecap="round" stroke-linejoin="round" d="M20.488 9H15V3.512A9.025 9.025 0 0120.488 9z" />
-        </svg>
-        <span class="text-[11px] font-bold">集計</span>
+      <button id="nav-btn-analytics" type="button" class="min-h-[50px] min-w-[60px] px-3 rounded-2xl text-slate-500 hover:bg-canvas flex flex-col items-center justify-center gap-0.5 active:scale-95 transition">
+        <span class="text-xs font-extrabold">集計</span>
       </button>
-
-      <!-- メイン撮影・追加ボタン -->
       <button id="nav-btn-capture" type="button"
-        class="flex-1 min-h-[52px] px-4 rounded-2xl bg-forest-800 hover:bg-forest-900 active:scale-[0.98] text-white font-extrabold text-sm sm:text-base shadow-md flex items-center justify-center gap-2 transition">
-        <svg class="w-5 h-5 shrink-0" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z" />
-          <path stroke-linecap="round" stroke-linejoin="round" d="M15 13a3 3 0 11-6 0 3 3 0 016 0z" />
-        </svg>
-        <span>撮影・追加</span>
+        class="flex-1 max-w-[190px] min-h-[50px] px-4 rounded-2xl bg-forest-800 hover:bg-forest-900 text-white text-sm font-extrabold shadow-md flex items-center justify-center gap-1.5 active:scale-[0.98] transition">
+        <span>📷 撮影・追加</span>
       </button>
-
-      <!-- 出力・バックアップボタン -->
-      <button id="nav-btn-export" type="button"
-        class="min-h-[50px] min-w-[60px] px-3 rounded-2xl bg-canvas hover:bg-borderWarm/50 text-slate-700 flex flex-col items-center justify-center gap-0.5 active:scale-95 transition">
-        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
-        </svg>
-        <span class="text-[11px] font-bold">出力</span>
+      <button id="nav-btn-export" type="button" class="min-h-[50px] min-w-[60px] px-3 rounded-2xl text-slate-500 hover:bg-canvas flex flex-col items-center justify-center gap-0.5 active:scale-95 transition">
+        <span class="text-xs font-extrabold">入出力</span>
       </button>
     </div>
   </nav>
 
   <!-- =========================================================
-       モーダル1：レシート確認・編集シート
+       モーダル1：レシート登録・編集（AI自動入力＋手動補正）
   ========================================================== -->
   <div id="modal-editor" class="hidden fixed inset-0 z-40 bg-slate-900/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
-    <div class="w-full max-w-xl max-h-[88vh] bg-surface rounded-t-3xl sm:rounded-3xl shadow-2xl flex flex-col overflow-hidden animate-slide-up">
-      <!-- ヘッダー -->
-      <div class="px-5 py-4 border-b border-borderWarm flex items-center justify-between gap-2 shrink-0">
+    <div class="w-full max-w-xl max-h-[90vh] bg-surface rounded-t-3xl sm:rounded-3xl shadow-2xl flex flex-col overflow-hidden animate-slide-up">
+      <div class="px-5 py-4 border-b border-borderWarm flex items-center justify-between shrink-0">
         <h3 id="editor-modal-title" class="text-base font-extrabold text-slate-900">レシートの登録</h3>
-        <button id="btn-editor-close" type="button" class="w-9 h-9 rounded-xl bg-canvas hover:bg-borderWarm/60 text-slate-600 flex items-center justify-center font-bold">✕</button>
+        <button id="btn-editor-close" type="button" class="w-9 h-9 rounded-xl bg-canvas text-slate-600 flex items-center justify-center font-bold">✕</button>
       </div>
 
-      <!-- スクロール本文 -->
       <form id="receipt-form" class="flex-1 overflow-y-auto p-5 space-y-4">
         <input id="field-id" type="hidden" />
+        <input id="field-payment-group" type="hidden" value="CASH_QR" />
 
-        <!-- レシート画像プレビュー -->
-        <div class="rounded-2xl bg-canvas border border-borderWarm p-3 flex items-center gap-3">
-          <button id="btn-preview-zoom" type="button" class="w-20 h-24 rounded-xl bg-white border border-borderWarm overflow-hidden shrink-0 flex items-center justify-center relative group">
-            <img id="editor-image-preview" src="" alt="レシート画像" class="hidden w-full h-full object-cover" />
-            <span id="editor-image-placeholder" class="text-[11px] font-bold text-slate-400 text-center px-1">写真なし</span>
-          </button>
-          <div class="flex-1 min-w-0 space-y-2">
-            <p class="text-xs font-bold text-slate-700">レシート・領収書画像</p>
-            <div class="flex flex-wrap gap-2">
-              <button id="btn-change-photo" type="button"
-                class="min-h-[38px] px-3 rounded-xl bg-white border border-borderWarm hover:bg-forest-50 text-xs font-bold text-slate-700 transition">
-                写真を選択／撮影
-              </button>
-              <button id="btn-rescan-ai" type="button"
-                class="hidden min-h-[38px] px-3 rounded-xl bg-forest-50 hover:bg-forest-100 text-xs font-bold text-forest-800 transition">
-                AIで再読み取り
-              </button>
+        <!-- レシート画像プレビュー＆再読み取り -->
+        <div class="rounded-2xl bg-canvas border border-borderWarm p-3.5 space-y-2.5">
+          <div class="flex items-center gap-3.5">
+            <button id="btn-preview-zoom" type="button" class="relative w-16 h-20 rounded-xl bg-surface border border-borderWarm overflow-hidden shrink-0 flex items-center justify-center">
+              <img id="editor-image-preview" src="" alt="レシート画像" class="hidden w-full h-full object-cover" />
+              <span id="editor-image-placeholder" class="text-[10px] font-bold text-slate-400 text-center px-1">画像なし</span>
+            </button>
+            <div class="flex-1 min-w-0 space-y-2">
+              <p class="text-xs font-extrabold text-slate-800">レシート・領収書画像</p>
+              <div class="flex flex-wrap items-center gap-2">
+                <button id="btn-change-photo" type="button" class="px-3 py-1.5 rounded-xl bg-surface hover:bg-forest-50 border border-borderWarm text-xs font-bold text-slate-700 transition">
+                  写真を選択／撮影
+                </button>
+                <button id="btn-rescan-ai" type="button" class="hidden px-3 py-1.5 rounded-xl bg-forest-50 hover:bg-forest-100 text-xs font-bold text-forest-800 transition">
+                  AIで再読み取り
+                </button>
+              </div>
+              <p id="ai-scan-hint" class="text-[11px] text-slate-500">画像を選ぶとAIが自動で項目を読み取ります</p>
             </div>
-            <p id="ai-scan-hint" class="text-[11px] text-slate-500">画像を選ぶとAIが自動で項目を読み取ります</p>
-            <p id="ai-error-detail" class="hidden text-[11px] font-bold text-rose-600 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5"></p>
           </div>
+          <p id="ai-error-detail" class="hidden rounded-xl bg-rose-50 border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-700 break-words"></p>
         </div>
 
-        <!-- レシートなし・定番クイック入力（出金伝票プリセット） -->
+        <!-- レシートなし・定番クイック入力（1タップ） -->
         <div class="space-y-1.5">
-          <div class="flex items-center justify-between">
-            <span class="text-[11px] font-bold text-slate-500">レシートなし・定番クイック入力（1タップ）</span>
-            <span class="text-[10px] font-semibold text-slate-400">出金伝票メモ自動入力</span>
-          </div>
-          <div id="quick-preset-bar" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-            <button type="button" data-preset="train"
-              class="quick-preset-btn shrink-0 min-h-[34px] px-3 rounded-full bg-forest-50 hover:bg-forest-100 border border-forest-200/70 text-xs font-bold text-forest-900 active:scale-95 transition">
-              🚃 電車・バス
-            </button>
-            <button type="button" data-preset="vending"
-              class="quick-preset-btn shrink-0 min-h-[34px] px-3 rounded-full bg-forest-50 hover:bg-forest-100 border border-forest-200/70 text-xs font-bold text-forest-900 active:scale-95 transition">
-              🥤 自販機・飲料
-            </button>
-            <button type="button" data-preset="parking"
-              class="quick-preset-btn shrink-0 min-h-[34px] px-3 rounded-full bg-forest-50 hover:bg-forest-100 border border-forest-200/70 text-xs font-bold text-forest-900 active:scale-95 transition">
-              🅿️ 駐車場代
-            </button>
-            <button type="button" data-preset="split"
-              class="quick-preset-btn shrink-0 min-h-[34px] px-3 rounded-full bg-forest-50 hover:bg-forest-100 border border-forest-200/70 text-xs font-bold text-forest-900 active:scale-95 transition">
-              🍽️ 割り勘・飲食
-            </button>
-            <button type="button" data-preset="voucher"
-              class="quick-preset-btn shrink-0 min-h-[34px] px-3 rounded-full bg-amber-50 hover:bg-amber-100 border border-amber-200 text-xs font-bold text-amber-900 active:scale-95 transition">
-              📝 出金伝票のみ追記
-            </button>
+          <p class="text-[11px] font-bold text-slate-500">レシートなし・定番クイック入力（1タップ）</p>
+          <div id="quick-preset-bar" class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+            <button type="button" data-preset="train" class="quick-preset-btn shrink-0 px-3 py-2 rounded-xl bg-canvas hover:bg-forest-50 border border-borderWarm text-xs font-bold text-slate-700 transition">🚃 電車・バス</button>
+            <button type="button" data-preset="vending" class="quick-preset-btn shrink-0 px-3 py-2 rounded-xl bg-canvas hover:bg-forest-50 border border-borderWarm text-xs font-bold text-slate-700 transition">🥤 自販機・飲料</button>
+            <button type="button" data-preset="parking" class="quick-preset-btn shrink-0 px-3 py-2 rounded-xl bg-canvas hover:bg-forest-50 border border-borderWarm text-xs font-bold text-slate-700 transition">🅿️ 駐車場代</button>
+            <button type="button" data-preset="split" class="quick-preset-btn shrink-0 px-3 py-2 rounded-xl bg-canvas hover:bg-forest-50 border border-borderWarm text-xs font-bold text-slate-700 transition">🍽️ 割り勘・飲食</button>
+            <button type="button" data-preset="voucher" class="quick-preset-btn shrink-0 px-3 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-xs font-bold text-amber-900 transition">📝 出金伝票のみ追記</button>
           </div>
         </div>
 
         <!-- 日付＆金額 -->
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label for="field-date" class="block text-xs font-bold text-slate-600 mb-1">日付</label>
+            <label for="field-date" class="block text-xs font-bold text-slate-700 mb-1">日付</label>
             <input id="field-date" type="date" required
-              class="w-full min-h-[46px] px-3.5 py-2 rounded-xl bg-canvas border border-borderWarm text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-forest-600/25 focus:border-forest-600" />
+              class="w-full min-h-[46px] px-3.5 py-2 rounded-xl bg-canvas border border-borderWarm text-sm font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-forest-600/25 focus:border-forest-600" />
           </div>
           <div>
-            <label for="field-amount" class="block text-xs font-bold text-slate-600 mb-1">金額（税込・円）</label>
+            <label for="field-amount" class="block text-xs font-bold text-slate-700 mb-1">金額（税込・円）</label>
             <input id="field-amount" type="number" inputmode="numeric" min="0" step="1" placeholder="例: 1280" required
-              class="w-full min-h-[46px] px-3.5 py-2 rounded-xl bg-canvas border border-borderWarm text-base font-extrabold text-slate-900 focus:outline-none focus:ring-2 focus:ring-forest-600/25 focus:border-forest-600" />
+              class="w-full min-h-[46px] px-3.5 py-2 rounded-xl bg-canvas border border-borderWarm text-sm font-extrabold text-slate-900 focus:outline-none focus:ring-2 focus:ring-forest-600/25 focus:border-forest-600" />
           </div>
         </div>
 
         <!-- 店名・支払先 -->
         <div>
-          <label for="field-store" class="block text-xs font-bold text-slate-600 mb-1">店名・支払先</label>
-          <input id="field-store" type="text" placeholder="例: セブン-イレブン、○○税務署" required
-            class="w-full min-h-[46px] px-3.5 py-2 rounded-xl bg-canvas border border-borderWarm text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-forest-600/25 focus:border-forest-600" />
+          <label for="field-store" class="block text-xs font-bold text-slate-700 mb-1">店名・支払先</label>
+          <input id="field-store" type="text" placeholder="例: セブン-イレブン、〇〇税務署"
+            class="w-full min-h-[46px] px-3.5 py-2 rounded-xl bg-canvas border border-borderWarm text-sm font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-forest-600/25 focus:border-forest-600" />
         </div>
 
-        <!-- 決済・税金区分（3ボタン） -->
+        <!-- 区分（集計グループ） -->
         <div>
-          <span class="block text-xs font-bold text-slate-600 mb-1.5">区分（集計グループ）</span>
+          <p class="block text-xs font-bold text-slate-700 mb-1.5">区分（集計グループ）</p>
           <div id="payment-group-selector" class="grid grid-cols-3 gap-2">
             <button type="button" data-group="CARD" class="group-btn min-h-[44px] rounded-xl border border-borderWarm bg-canvas text-xs font-bold text-slate-700 transition">カード</button>
-            <button type="button" data-group="CASH_QR" class="group-btn min-h-[44px] rounded-xl border border-borderWarm bg-canvas text-xs font-bold text-slate-700 transition">現金・PayPay</button>
+            <button type="button" data-group="CASH_QR" class="group-btn min-h-[44px] rounded-xl border-2 border-forest-800 bg-forest-50 text-xs font-extrabold text-forest-900 transition">現金・PayPay</button>
             <button type="button" data-group="TAX" class="group-btn min-h-[44px] rounded-xl border border-borderWarm bg-canvas text-xs font-bold text-amber-700 transition">税金関係</button>
           </div>
-          <input id="field-payment-group" type="hidden" value="CASH_QR" />
         </div>
 
-        <!-- 勘定科目＆支払方法詳細 -->
+        <!-- 勘定科目＆支払方法 -->
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label for="field-category" class="block text-xs font-bold text-slate-600 mb-1">勘定科目</label>
+            <label for="field-category" class="block text-xs font-bold text-slate-700 mb-1">勘定科目</label>
             <select id="field-category"
-              class="w-full min-h-[46px] px-3.5 py-2 rounded-xl bg-canvas border border-borderWarm text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-forest-600/25 focus:border-forest-600"></select>
+              class="w-full min-h-[46px] px-3 py-2 rounded-xl bg-canvas border border-borderWarm text-sm font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-forest-600/25 focus:border-forest-600"></select>
           </div>
           <div>
-            <label for="field-payment-method" class="block text-xs font-bold text-slate-600 mb-1">支払方法</label>
+            <label for="field-payment-method" class="block text-xs font-bold text-slate-700 mb-1">支払方法</label>
             <select id="field-payment-method"
-              class="w-full min-h-[46px] px-3.5 py-2 rounded-xl bg-canvas border border-borderWarm text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-forest-600/25 focus:border-forest-600">
-              <option value="クレジットカード">クレジットカード</option>
+              class="w-full min-h-[46px] px-3 py-2 rounded-xl bg-canvas border border-borderWarm text-sm font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-forest-600/25 focus:border-forest-600">
               <option value="現金">現金</option>
+              <option value="クレジットカード">クレジットカード</option>
               <option value="PayPay">PayPay</option>
               <option value="QR決済">QR決済</option>
               <option value="電子マネー">電子マネー</option>
@@ -509,64 +409,67 @@
           </div>
         </div>
 
-        <!-- 税率＆インボイス登録番号 -->
+        <!-- 消費税率＆インボイス番号 -->
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label for="field-tax-rate" class="block text-xs font-bold text-slate-600 mb-1">消費税率</label>
+            <label for="field-tax-rate" class="block text-xs font-bold text-slate-700 mb-1">消費税率</label>
             <select id="field-tax-rate"
-              class="w-full min-h-[46px] px-3.5 py-2 rounded-xl bg-canvas border border-borderWarm text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-forest-600/25 focus:border-forest-600">
-              <option value="10%">10%（標準税率）</option>
+              class="w-full min-h-[46px] px-3 py-2 rounded-xl bg-canvas border border-borderWarm text-sm font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-forest-600/25 focus:border-forest-600">
+              <option value="10%">10%</option>
               <option value="8%">8%（軽減税率）</option>
-              <option value="混在">10%・8% 混在</option>
-              <option value="非課税">非課税・対象外</option>
+              <option value="混在">混在（8%・10%）</option>
+              <option value="非課税">非課税</option>
             </select>
           </div>
           <div>
-            <label for="field-invoice" class="block text-xs font-bold text-slate-600 mb-1">インボイス登録番号</label>
+            <label for="field-invoice" class="block text-xs font-bold text-slate-700 mb-1">インボイス番号（任意）</label>
             <input id="field-invoice" type="text" placeholder="T1234567890123"
-              class="w-full min-h-[46px] px-3.5 py-2 rounded-xl bg-canvas border border-borderWarm text-sm font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-forest-600/25 focus:border-forest-600" />
+              class="w-full min-h-[46px] px-3.5 py-2 rounded-xl bg-canvas border border-borderWarm text-sm font-mono text-slate-800 focus:outline-none focus:ring-2 focus:ring-forest-600/25 focus:border-forest-600" />
           </div>
         </div>
 
-        <!-- メモ・品目 -->
+        <!-- メモ -->
         <div>
-          <label for="field-memo" class="block text-xs font-bold text-slate-600 mb-1">メモ・主な品目</label>
-          <textarea id="field-memo" rows="2" placeholder="例: 打ち合わせ用コーヒー、コピー用紙など"
-            class="w-full px-3.5 py-2.5 rounded-xl bg-canvas border border-borderWarm text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-forest-600/25 focus:border-forest-600"></textarea>
+          <label for="field-memo" class="block text-xs font-bold text-slate-700 mb-1">メモ・品目</label>
+          <input id="field-memo" type="text" placeholder="例: 打ち合わせコーヒー、コピー用紙"
+            class="w-full min-h-[46px] px-3.5 py-2 rounded-xl bg-canvas border border-borderWarm text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-forest-600/25 focus:border-forest-600" />
         </div>
 
-        <!-- 削除確認エリア（編集時のみ表示） -->
-        <div id="delete-section" class="hidden pt-2 border-t border-borderWarm">
-          <button id="btn-delete-trigger" type="button" class="text-xs font-bold text-rose-600 hover:text-rose-700 py-1.5">このレシートを削除する</button>
-          <div id="delete-confirm-box" class="hidden mt-2 p-3 rounded-xl bg-rose-50 border border-rose-200 flex items-center justify-between gap-2">
+        <!-- 編集時のみ表示：削除セクション -->
+        <div id="delete-section" class="hidden pt-3 border-t border-borderWarm">
+          <button id="btn-delete-trigger" type="button" class="text-xs font-bold text-rose-600 hover:text-rose-700">このレシートを削除する</button>
+          <div id="delete-confirm-box" class="hidden mt-2 p-3 rounded-2xl bg-rose-50 border border-rose-200 flex items-center justify-between gap-2">
             <span class="text-xs font-bold text-rose-800">本当に削除しますか？</span>
             <div class="flex items-center gap-2">
-              <button id="btn-delete-cancel" type="button" class="px-3 py-1.5 rounded-lg bg-white border border-rose-200 text-xs font-bold text-slate-700">やめる</button>
-              <button id="btn-delete-confirm" type="button" class="px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-bold">削除する</button>
+              <button id="btn-delete-cancel" type="button" class="px-3 py-1.5 rounded-lg bg-white text-xs font-bold text-slate-700 border border-rose-200">やめる</button>
+              <button id="btn-delete-confirm" type="button" class="px-3 py-1.5 rounded-lg bg-rose-600 text-xs font-bold text-white">削除する</button>
             </div>
           </div>
         </div>
-      </form>
 
-      <!-- フッター（保存ボタン） -->
-      <div class="px-5 py-3.5 border-t border-borderWarm bg-surface shrink-0 flex items-center gap-2.5">
-        <button id="btn-editor-cancel" type="button" class="min-h-[48px] px-4 rounded-xl bg-canvas hover:bg-borderWarm/60 text-sm font-bold text-slate-700">キャンセル</button>
-        <button id="btn-editor-save" type="submit" form="receipt-form"
-          class="flex-1 min-h-[48px] rounded-xl bg-forest-800 hover:bg-forest-900 active:scale-[0.99] text-white text-sm font-extrabold shadow-sm transition">
-          保存する
-        </button>
-      </div>
+        <!-- 保存・キャンセルボタン -->
+        <div class="pt-2 flex items-center gap-2.5 sticky bottom-0 bg-surface pb-1">
+          <button id="btn-editor-cancel" type="button"
+            class="min-h-[48px] px-4 rounded-2xl bg-canvas hover:bg-borderWarm/60 text-slate-700 text-sm font-bold transition">
+            キャンセル
+          </button>
+          <button type="submit"
+            class="flex-1 min-h-[48px] px-5 rounded-2xl bg-forest-800 hover:bg-forest-900 text-white text-sm font-extrabold shadow-md transition">
+            保存する
+          </button>
+        </div>
+      </form>
     </div>
   </div>
 
   <!-- =========================================================
-       モーダル2：出力・バックアップ（CSV / PDF / JSON保存＆復元）
+       モーダル2：入出力・バックアップ（CSV / PDF / JSON保存＆復元）
   ========================================================== -->
   <div id="modal-export" class="hidden fixed inset-0 z-40 bg-slate-900/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
     <div class="w-full max-w-lg max-h-[86vh] bg-surface rounded-t-3xl sm:rounded-3xl shadow-2xl flex flex-col overflow-hidden animate-slide-up">
       <div class="px-5 py-4 border-b border-borderWarm flex items-center justify-between">
         <div>
-          <h3 class="text-base font-extrabold text-slate-900">書き出し・バックアップ</h3>
+          <h3 class="text-base font-extrabold text-slate-900">入出力・バックアップ</h3>
           <p id="export-period-label" class="text-xs text-slate-500 mt-0.5">対象: すべての期間</p>
         </div>
         <button id="btn-export-close" type="button" class="w-9 h-9 rounded-xl bg-canvas text-slate-600 flex items-center justify-center font-bold">✕</button>
