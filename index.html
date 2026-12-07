@@ -423,6 +423,36 @@
           </div>
         </div>
 
+        <!-- レシートなし・定番クイック入力（出金伝票プリセット） -->
+        <div class="space-y-1.5">
+          <div class="flex items-center justify-between">
+            <span class="text-[11px] font-bold text-slate-500">レシートなし・定番クイック入力（1タップ）</span>
+            <span class="text-[10px] font-semibold text-slate-400">出金伝票メモ自動入力</span>
+          </div>
+          <div id="quick-preset-bar" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+            <button type="button" data-preset="train"
+              class="quick-preset-btn shrink-0 min-h-[34px] px-3 rounded-full bg-forest-50 hover:bg-forest-100 border border-forest-200/70 text-xs font-bold text-forest-900 active:scale-95 transition">
+              🚃 電車・バス
+            </button>
+            <button type="button" data-preset="vending"
+              class="quick-preset-btn shrink-0 min-h-[34px] px-3 rounded-full bg-forest-50 hover:bg-forest-100 border border-forest-200/70 text-xs font-bold text-forest-900 active:scale-95 transition">
+              🥤 自販機・飲料
+            </button>
+            <button type="button" data-preset="parking"
+              class="quick-preset-btn shrink-0 min-h-[34px] px-3 rounded-full bg-forest-50 hover:bg-forest-100 border border-forest-200/70 text-xs font-bold text-forest-900 active:scale-95 transition">
+              🅿️ 駐車場代
+            </button>
+            <button type="button" data-preset="split"
+              class="quick-preset-btn shrink-0 min-h-[34px] px-3 rounded-full bg-forest-50 hover:bg-forest-100 border border-forest-200/70 text-xs font-bold text-forest-900 active:scale-95 transition">
+              🍽️ 割り勘・飲食
+            </button>
+            <button type="button" data-preset="voucher"
+              class="quick-preset-btn shrink-0 min-h-[34px] px-3 rounded-full bg-amber-50 hover:bg-amber-100 border border-amber-200 text-xs font-bold text-amber-900 active:scale-95 transition">
+              📝 出金伝票のみ追記
+            </button>
+          </div>
+        </div>
+
         <!-- 日付＆金額 -->
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
@@ -720,46 +750,81 @@
       TAX: "税金関係",
     };
 
-    let apiKey = (() => {
-      try {
-        return localStorage.getItem(API_KEY_STORAGE_KEY) || "";
-      } catch {
-        return "";
-      }
-    })();
+    const QUICK_PRESETS = {
+      train: {
+        storeName: "電車・バス代",
+        paymentGroup: "CASH_QR",
+        paymentMethod: "現金",
+        accountCategory: "旅費交通費",
+        taxRate: "10%",
+        memo: "※レシートなし（出金伝票）交通費",
+      },
+      vending: {
+        storeName: "自動販売機",
+        paymentGroup: "CASH_QR",
+        paymentMethod: "現金",
+        accountCategory: "会議費",
+        taxRate: "8%",
+        memo: "※レシートなし（出金伝票）飲料代",
+      },
+      parking: {
+        storeName: "コインパーキング",
+        paymentGroup: "CASH_QR",
+        paymentMethod: "現金",
+        accountCategory: "旅費交通費",
+        taxRate: "10%",
+        memo: "※レシートなし（出金伝票）駐車場代",
+      },
+      split: {
+        storeName: "飲食店（割り勘）",
+        paymentGroup: "CASH_QR",
+        paymentMethod: "現金",
+        accountCategory: "接待交際費",
+        taxRate: "10%",
+        memo: "※レシートなし（出金伝票）会食割り勘",
+      },
+    };
 
-    let dockOffsetEnabled = (() => {
-      try {
-        const saved = localStorage.getItem(DOCK_OFFSET_STORAGE_KEY);
-        return saved === null ? true : saved === "1";
-      } catch {
-        return true;
-      }
-    })();
+    // =========================================================
+    // 2. アプリ状態・設定変数
+    // =========================================================
+    let apiKey = "";
+    try {
+      apiKey = localStorage.getItem(API_KEY_STORAGE_KEY) || "";
+    } catch {
+      apiKey = "";
+    }
 
-    let activeAbortController = null;
+    let dockOffsetEnabled = true;
+    try {
+      const savedOffset = localStorage.getItem(DOCK_OFFSET_STORAGE_KEY);
+      if (savedOffset !== null) {
+        dockOffsetEnabled = savedOffset !== "0";
+      }
+    } catch {
+      dockOffsetEnabled = true;
+    }
+
     let cachedResolvedModels = null;
+    let activeAbortController = null;
 
-    // =========================================================
-    // 2. アプリ状態管理
-    // =========================================================
     const state = {
       receipts: [],
       selectedMonth: "ALL",
       paymentFilter: "ALL",
       categoryFilter: "ALL",
       searchQuery: "",
-      activeTab: "LIST", // "LIST" | "ANALYTICS"
+      activeTab: "LIST",
       viewMode: window.innerWidth >= 1024 ? "TABLE" : "CARD",
       manualViewOverride: false,
+      editingImageDataUrl: "",
       exportScope: "ALL",
       pdfPerPage: 4,
-      editingImageDataUrl: "",
       firebaseReady: false,
-      db: null,
+      appId: typeof __app_id !== "undefined" ? __app_id : "default-receipt-app",
       auth: null,
+      db: null,
       user: null,
-      appId: typeof __app_id !== "undefined" ? __app_id : "default-app-id",
       unsubscribeSnapshot: null,
     };
 
@@ -836,6 +901,7 @@
       btnRescanAi: document.getElementById("btn-rescan-ai"),
       aiScanHint: document.getElementById("ai-scan-hint"),
       aiErrorDetail: document.getElementById("ai-error-detail"),
+      quickPresetBar: document.getElementById("quick-preset-bar"),
       deleteSection: document.getElementById("delete-section"),
       btnDeleteTrigger: document.getElementById("btn-delete-trigger"),
       deleteConfirmBox: document.getElementById("delete-confirm-box"),
@@ -1876,9 +1942,17 @@
               const drawY = imgTop + (imgBoxH - drawH) / 2;
               ctx.drawImage(imgEl, drawX, drawY, drawW, drawH);
             } else {
-              ctx.fillStyle = "#94A3B8";
+              ctx.fillStyle = "#64748B";
               ctx.font = '20px "Noto Sans JP", sans-serif';
-              ctx.fillText("（レシート画像なし）", x + 20, imgTop + 40);
+              const noImgText = (item.memo || "").includes("出金伝票")
+                ? "（レシート画像なし・出金伝票扱い）"
+                : "（レシート画像なし）";
+              ctx.fillText(noImgText, x + 20, imgTop + 40);
+              if (item.memo) {
+                ctx.fillStyle = "#475569";
+                ctx.font = '18px "Noto Sans JP", sans-serif';
+                ctx.fillText(`メモ: ${String(item.memo).slice(0, 32)}`, x + 20, imgTop + 76);
+              }
             }
           }
 
@@ -2110,6 +2184,39 @@
       el.btnEditorCancel.addEventListener("click", () => closeEditorModal(false));
       el.modalEditor.addEventListener("click", (e) => {
         if (e.target === el.modalEditor) closeEditorModal(false);
+      });
+
+      // クイック入力（出金伝票プリセット）
+      el.quickPresetBar.addEventListener("click", (e) => {
+        const btn = e.target.closest(".quick-preset-btn");
+        if (!btn) return;
+        const key = btn.dataset.preset;
+        if (key === "voucher") {
+          const currentMemo = el.fieldMemo.value.trim();
+          const tag = "※レシートなし（出金伝票）";
+          if (!currentMemo.includes("出金伝票")) {
+            el.fieldMemo.value = currentMemo ? `${tag} ${currentMemo}` : tag;
+          }
+          setPaymentGroupUI("CASH_QR");
+          el.fieldPaymentMethod.value = "現金";
+          saveDraft();
+          showToast("出金伝票メモを追記しました", "info");
+          el.fieldAmount.focus();
+          return;
+        }
+        const preset = QUICK_PRESETS[key];
+        if (!preset) return;
+        el.fieldStore.value = preset.storeName;
+        setPaymentGroupUI(preset.paymentGroup);
+        el.fieldPaymentMethod.value = preset.paymentMethod;
+        if (ACCOUNT_CATEGORIES.includes(preset.accountCategory)) {
+          el.fieldCategory.value = preset.accountCategory;
+        }
+        el.fieldTaxRate.value = preset.taxRate;
+        el.fieldMemo.value = preset.memo;
+        saveDraft();
+        showToast(`「${preset.storeName}」をセットしました！金額を入力してください`);
+        el.fieldAmount.focus();
       });
 
       el.paymentGroupSelector.addEventListener("click", (e) => {
