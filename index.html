@@ -419,6 +419,7 @@
               </button>
             </div>
             <p id="ai-scan-hint" class="text-[11px] text-slate-500">画像を選ぶとAIが自動で項目を読み取ります</p>
+            <p id="ai-error-detail" class="hidden text-[11px] font-bold text-rose-600 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5"></p>
           </div>
         </div>
 
@@ -833,6 +834,7 @@
       btnChangePhoto: document.getElementById("btn-change-photo"),
       btnRescanAi: document.getElementById("btn-rescan-ai"),
       aiScanHint: document.getElementById("ai-scan-hint"),
+      aiErrorDetail: document.getElementById("ai-error-detail"),
       deleteSection: document.getElementById("delete-section"),
       btnDeleteTrigger: document.getElementById("btn-delete-trigger"),
       deleteConfirmBox: document.getElementById("delete-confirm-box"),
@@ -1156,7 +1158,6 @@
         ],
         generationConfig: {
           temperature: 0.1,
-          thinkingConfig: { thinkingBudget: 0 },
           responseMimeType: "application/json",
           responseSchema: {
             type: "OBJECT",
@@ -1176,8 +1177,7 @@
         },
       };
 
-      // 爆速レスポンスモデル（gemini-2.5-flash + thinkingBudget: 0）を使用
-      const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${encodeURIComponent(apiKey)}`;
       let response;
       try {
         response = await fetchWithTimeout(
@@ -1187,23 +1187,30 @@
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(payload),
           },
-          15000
+          20000
         );
       } catch (err) {
         if (err && err.name === "AbortError") {
-          throw new Error("通信がタイムアウトしたため、手動入力画面を開きました");
+          throw new Error("通信がタイムアウトしました。電波を確認して「AIで再読み取り」を押してください。");
         }
-        throw new Error("通信エラーが発生しました。電波を確認してください");
+        throw new Error("通信エラーが発生しました。電波を確認してください。");
       }
 
       if (!response.ok) {
+        let serverMsg = "";
+        try {
+          const errJson = await response.json();
+          serverMsg = errJson?.error?.message || "";
+        } catch {
+          // ignore
+        }
         if (response.status === 400 || response.status === 403) {
-          throw new Error("APIキーが未設定か無効です。右上の「同期・設定」を確認してください。");
+          throw new Error(`APIキーエラー(${response.status}): ${serverMsg || "右上の「同期・設定」でGemini APIキーを確認してください"}`);
         }
         if (response.status === 429) {
-          throw new Error("AIの利用制限（連続アクセス）がかかりました。少し待つか手動で入力してください。");
+          throw new Error("AIの利用制限（連続アクセス）がかかりました。10秒ほど待ってから「AIで再読み取り」を押してください。");
         }
-        throw new Error(`AI読み取りエラー (${response.status})`);
+        throw new Error(`AI読み取りエラー (${response.status}): ${serverMsg}`);
       }
 
       const result = await response.json();
@@ -1584,6 +1591,8 @@
 
       el.deleteConfirmBox.classList.add("hidden");
       el.deleteSection.classList.toggle("hidden", !isEdit);
+      el.aiErrorDetail.classList.add("hidden");
+      el.aiErrorDetail.textContent = "";
       el.modalEditor.classList.remove("hidden");
     }
 
@@ -1600,15 +1609,17 @@
       if (!file) return;
       let compressedUrl = "";
       try {
-        setLoading(true, "AIが高速読み取り中...", "約2〜4秒で完了します");
+        setLoading(true, "AIでレシートを読み取り中...", "日付・店名・金額を自動抽出しています");
         compressedUrl = await compressImageFile(file);
 
         let aiData = {};
+        let aiErrorMessage = "";
         try {
           aiData = await analyzeReceiptWithAI(compressedUrl);
           showToast("AIで読み取りました！内容を確認して保存してください");
         } catch (aiErr) {
-          showToast(aiErr.message || "手動入力画面を開きました", "error");
+          aiErrorMessage = aiErr.message || "AI読み取りに失敗しました";
+          showToast(aiErrorMessage, "error");
         }
 
         setLoading(false);
@@ -1639,6 +1650,10 @@
           if (aiData.taxRate) el.fieldTaxRate.value = aiData.taxRate;
           if (aiData.invoiceNumber !== undefined) el.fieldInvoice.value = aiData.invoiceNumber;
           if (aiData.memo) el.fieldMemo.value = aiData.memo;
+        }
+        if (aiErrorMessage) {
+          el.aiErrorDetail.textContent = aiErrorMessage;
+          el.aiErrorDetail.classList.remove("hidden");
         }
         saveDraft();
       } catch (err) {
@@ -2071,6 +2086,7 @@
 
       el.btnRescanAi.addEventListener("click", async () => {
         if (!state.editingImageDataUrl) return;
+        el.aiErrorDetail.classList.add("hidden");
         try {
           setLoading(true, "AIで再読み取り中...");
           const aiData = await analyzeReceiptWithAI(state.editingImageDataUrl);
@@ -2088,7 +2104,10 @@
           saveDraft();
           showToast("AIで再読み取りしました");
         } catch (err) {
-          showToast(err.message || "AI再読み取りに失敗しました", "error");
+          const msg = err.message || "AI再読み取りに失敗しました";
+          el.aiErrorDetail.textContent = msg;
+          el.aiErrorDetail.classList.remove("hidden");
+          showToast(msg, "error");
         } finally {
           setLoading(false);
         }
