@@ -77,7 +77,7 @@
       padding-bottom: calc(112px + var(--safe-bottom));
     }
 
-    /* Netlifyプライベート公開時の下部ツールバー回避モード */
+    /* Netlify下部バー回避モード */
     body.netlify-dock-offset .main-bottom-space {
       padding-bottom: calc(184px + var(--safe-bottom));
     }
@@ -639,11 +639,11 @@
           </div>
         </div>
 
-        <!-- Netlifyプライベートバー回避スペース切替 -->
+        <!-- Netlify下部バー回避スペース切替 -->
         <div class="pt-4 border-t border-borderWarm flex items-center justify-between gap-3">
           <div class="min-w-0">
             <h4 class="text-sm font-bold text-slate-900">下部バー回避スペース</h4>
-            <p class="text-xs text-slate-500 mt-0.5">Netlifyの黒いバーに操作ボタンが重ならないよう上に浮かせます</p>
+            <p class="text-xs text-slate-500 mt-0.5">下のバッジに操作ボタンが重ならないよう上に浮かせます</p>
           </div>
           <button id="btn-toggle-dock-offset" type="button"
             class="min-h-[44px] px-4 rounded-xl bg-forest-800 text-white text-xs font-bold shrink-0 transition">
@@ -663,13 +663,14 @@
   </div>
 
   <!-- =========================================================
-       AI読み取り中ローディングオーバーレイ
+       AI読み取り中ローディングオーバーレイ（キャンセルボタン付き）
   ========================================================== -->
   <div id="loading-overlay" class="hidden fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-xs flex items-center justify-center p-6">
     <div class="bg-surface rounded-3xl p-6 max-w-xs w-full text-center shadow-2xl space-y-3">
       <div class="w-11 h-11 border-4 border-forest-100 border-t-forest-800 rounded-full animate-spin mx-auto"></div>
-      <p id="loading-title" class="text-sm font-extrabold text-slate-900">AIがレシートを読み取り中...</p>
-      <p id="loading-sub" class="text-xs text-slate-500">日付・店名・金額・勘定科目を自動判定しています</p>
+      <p id="loading-title" class="text-sm font-extrabold text-slate-900">AIが高速読み取り中...</p>
+      <p id="loading-sub" class="text-xs text-slate-500">約2〜4秒で完了します</p>
+      <button id="btn-cancel-loading" type="button" class="mt-2 px-4 py-2 rounded-xl bg-canvas hover:bg-borderWarm/60 text-xs font-bold text-slate-600">手動入力に切り替え</button>
     </div>
   </div>
 
@@ -734,6 +735,8 @@
         return true;
       }
     })();
+
+    let activeAbortController = null;
 
     // =========================================================
     // 2. アプリ状態管理
@@ -863,6 +866,7 @@
       loadingOverlay: document.getElementById("loading-overlay"),
       loadingTitle: document.getElementById("loading-title"),
       loadingSub: document.getElementById("loading-sub"),
+      btnCancelLoading: document.getElementById("btn-cancel-loading"),
       toastContainer: document.getElementById("toast-container"),
     };
 
@@ -925,10 +929,10 @@
         toast.style.opacity = "0";
         toast.style.transition = "opacity 0.25s ease";
         setTimeout(() => toast.remove(), 260);
-      }, 2600);
+      }, 2800);
     }
 
-    function setLoading(show, title = "AIがレシートを読み取り中...", sub = "日付・店名・金額・勘定科目を自動判定しています") {
+    function setLoading(show, title = "AIが高速読み取り中...", sub = "約2〜4秒で完了します") {
       el.loadingTitle.textContent = title;
       el.loadingSub.textContent = sub;
       el.loadingOverlay.classList.toggle("hidden", !show);
@@ -997,7 +1001,6 @@
     }
 
     async function initFirebase() {
-      // まずローカルデータを即座に復元
       state.receipts = loadFromLocal();
       renderAll();
 
@@ -1070,63 +1073,53 @@
     }
 
     // =========================================================
-    // 6. 画像圧縮＆Gemini AI読み取り
+    // 6. 高速画像圧縮＆Gemini 2.5 Flash 爆速AI読み取り
     // =========================================================
-    function compressImageFile(file, maxDimension = 1280, quality = 0.78) {
+    function compressImageFile(file, maxDimension = 1024, quality = 0.72) {
       return new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onerror = () => reject(new Error("画像の読み込みに失敗しました"));
-        reader.onload = () => {
-          const img = new Image();
-          img.onerror = () => reject(new Error("画像のデコードに失敗しました"));
-          img.onload = () => {
-            let { width, height } = img;
-            if (width > maxDimension || height > maxDimension) {
-              if (width >= height) {
-                height = Math.round((height * maxDimension) / width);
-                width = maxDimension;
-              } else {
-                width = Math.round((width * maxDimension) / height);
-                height = maxDimension;
-              }
-            }
-            const canvas = document.createElement("canvas");
-            canvas.width = width;
-            canvas.height = height;
-            const ctx = canvas.getContext("2d");
-            ctx.fillStyle = "#FFFFFF";
-            ctx.fillRect(0, 0, width, height);
-            ctx.drawImage(img, 0, 0, width, height);
-            const dataUrl = canvas.toDataURL("image/jpeg", quality);
-            resolve(dataUrl);
-          };
-          img.src = reader.result;
+        const objectUrl = URL.createObjectURL(file);
+        const img = new Image();
+        img.onerror = () => {
+          URL.revokeObjectURL(objectUrl);
+          reject(new Error("画像の読み込みに失敗しました"));
         };
-        reader.readAsDataURL(file);
+        img.onload = () => {
+          URL.revokeObjectURL(objectUrl);
+          let { width, height } = img;
+          if (width > maxDimension || height > maxDimension) {
+            if (width >= height) {
+              height = Math.round((height * maxDimension) / width);
+              width = maxDimension;
+            } else {
+              width = Math.round((width * maxDimension) / height);
+              height = maxDimension;
+            }
+          }
+          const canvas = document.createElement("canvas");
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext("2d");
+          ctx.fillStyle = "#FFFFFF";
+          ctx.fillRect(0, 0, width, height);
+          ctx.drawImage(img, 0, 0, width, height);
+          const dataUrl = canvas.toDataURL("image/jpeg", quality);
+          resolve(dataUrl);
+        };
+        img.src = objectUrl;
       });
     }
 
-    async function fetchWithRetry(url, options, maxRetries = 3) {
-      let delay = 1000;
-      for (let attempt = 0; attempt <= maxRetries; attempt++) {
-        try {
-          const res = await fetch(url, options);
-          if (res.ok) return res;
-          if (res.status === 429 || res.status >= 500) {
-            if (attempt < maxRetries) {
-              await new Promise((r) => setTimeout(r, delay));
-              delay *= 2;
-              continue;
-            }
-          }
-          return res;
-        } catch (err) {
-          if (attempt < maxRetries) {
-            await new Promise((r) => setTimeout(r, delay));
-            delay *= 2;
-            continue;
-          }
-          throw err;
+    async function fetchWithTimeout(url, options, timeoutMs = 15000) {
+      const controller = new AbortController();
+      activeAbortController = controller;
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        const res = await fetch(url, { ...options, signal: controller.signal });
+        return res;
+      } finally {
+        clearTimeout(timer);
+        if (activeAbortController === controller) {
+          activeAbortController = null;
         }
       }
     }
@@ -1135,17 +1128,16 @@
       const base64Data = dataUrl.split(",")[1];
       if (!base64Data) throw new Error("画像データが空です");
 
-      const prompt = `あなたは日本の経理・確定申告のプロです。添付のレシート・領収書・税金納付書の画像を正確に読み取り、指定されたJSON形式で返してください。
-ルール:
-- date: YYYY-MM-DD形式（年が不明な場合は今年、読めない場合は今日）
-- storeName: 店舗名・会社名・税務署や自治体名
-- amount: 合計支払金額（税込の整数、円マークやカンマなし）
-- paymentGroup: クレジットカード払いなら "CARD"、現金・PayPay・QR決済・電子マネーなら "CASH_QR"、税金・国民健康保険・年金・印紙などの納付書なら "TAX"
-- paymentMethod: "クレジットカード", "現金", "PayPay", "QR決済", "電子マネー", "銀行振込", "口座振替", "納付書・税金", "その他" のいずれか
-- accountCategory: ${ACCOUNT_CATEGORIES.join("、")} のいずれかから最も適切なものを選択（税金なら「租税公課」）
-- taxRate: "10%", "8%", "混在", "非課税" のいずれか
-- invoiceNumber: 「T」から始まる13桁のインボイス登録番号があれば記載（例: T1234567890123）。なければ空文字 ""
-- memo: 主な購入品目や内容を短く要約（30文字以内）`;
+      const prompt = `日本のレシート・領収書・税金納付書の画像から項目を抽出しJSONで返してください。
+- date: YYYY-MM-DD（不明は今年、読めない場合は${getTodayString()}）
+- storeName: 店舗名・支払先・自治体名
+- amount: 税込合計金額の整数
+- paymentGroup: クレカは"CARD"、現金・PayPay・電子マネーは"CASH_QR"、税金・国保・年金納付書は"TAX"
+- paymentMethod: "クレジットカード","現金","PayPay","QR決済","電子マネー","銀行振込","口座振替","納付書・税金","その他"のいずれか
+- accountCategory: ${ACCOUNT_CATEGORIES.join("、")}のいずれか（税金は"租税公課"）
+- taxRate: "10%","8%","混在","非課税"のいずれか
+- invoiceNumber: Tから始まる13桁番号があれば記載、なければ""
+- memo: 主な品目を20文字以内で要約`;
 
       const payload = {
         contents: [
@@ -1163,6 +1155,8 @@
           },
         ],
         generationConfig: {
+          temperature: 0.1,
+          thinkingConfig: { thinkingBudget: 0 },
           responseMimeType: "application/json",
           responseSchema: {
             type: "OBJECT",
@@ -1182,19 +1176,34 @@
         },
       };
 
-      const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${encodeURIComponent(apiKey)}`;
-      const response = await fetchWithRetry(apiUrl, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
+      // 爆速レスポンスモデル（gemini-2.5-flash + thinkingBudget: 0）を使用
+      const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
+      let response;
+      try {
+        response = await fetchWithTimeout(
+          apiUrl,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          },
+          15000
+        );
+      } catch (err) {
+        if (err && err.name === "AbortError") {
+          throw new Error("通信がタイムアウトしたため、手動入力画面を開きました");
+        }
+        throw new Error("通信エラーが発生しました。電波を確認してください");
+      }
 
       if (!response.ok) {
-        const errText = await response.text().catch(() => "");
         if (response.status === 400 || response.status === 403) {
-          throw new Error("APIキーが未設定か無効です。右上の「同期・設定」からGemini APIキーを設定してください。");
+          throw new Error("APIキーが未設定か無効です。右上の「同期・設定」を確認してください。");
         }
-        throw new Error(`AI読み取りエラー (${response.status}): ${errText.slice(0, 80)}`);
+        if (response.status === 429) {
+          throw new Error("AIの利用制限（連続アクセス）がかかりました。少し待つか手動で入力してください。");
+        }
+        throw new Error(`AI読み取りエラー (${response.status})`);
       }
 
       const result = await response.json();
@@ -1397,7 +1406,6 @@
       const list = getMonthFilteredReceipts();
       const total = list.reduce((s, r) => s + (Number(r.amount) || 0), 0);
 
-      // 1. 決済・税金区分ごと
       const groups = [
         { key: "CARD", label: "カード払い", barClass: "bg-indigo-600" },
         { key: "CASH_QR", label: "現金・PayPay・QR", barClass: "bg-forest-700" },
@@ -1422,7 +1430,6 @@
         })
         .join("");
 
-      // 2. 勘定科目別
       const catMap = new Map();
       list.forEach((r) => {
         const cat = r.accountCategory || "雑費";
@@ -1452,7 +1459,6 @@
           .join("");
       }
 
-      // 3. 税率別
       const rates = ["10%", "8%", "混在", "非課税"];
       el.analyticsTaxGrid.innerHTML = rates
         .map((rate) => {
@@ -1531,7 +1537,7 @@
         };
         localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(draft));
       } catch {
-        // ignore storage quota errors for draft
+        // ignore
       }
     }
 
@@ -1592,16 +1598,17 @@
 
     async function handleImagePicked(file, openNewModal = true) {
       if (!file) return;
+      let compressedUrl = "";
       try {
-        setLoading(true, "画像を最適化してAIで読み取り中...", "レシートの文字を解析しています");
-        const compressedUrl = await compressImageFile(file);
+        setLoading(true, "AIが高速読み取り中...", "約2〜4秒で完了します");
+        compressedUrl = await compressImageFile(file);
 
         let aiData = {};
         try {
           aiData = await analyzeReceiptWithAI(compressedUrl);
-          showToast("AIでレシートを読み取りました！内容を確認して保存してください");
+          showToast("AIで読み取りました！内容を確認して保存してください");
         } catch (aiErr) {
-          showToast(aiErr.message || "AI読み取りに失敗しました。手動で入力できます", "error");
+          showToast(aiErr.message || "手動入力画面を開きました", "error");
         }
 
         setLoading(false);
@@ -1637,6 +1644,9 @@
       } catch (err) {
         setLoading(false);
         showToast(err.message || "画像の処理に失敗しました", "error");
+        if (openNewModal) {
+          openEditorModal({ imageDataUrl: compressedUrl });
+        }
       }
     }
 
@@ -1717,7 +1727,6 @@
         const cols = 2;
         const rowsPerPage = perPage === 2 ? 1 : 2;
 
-        // 日本語文字化けを防ぐため、各A4ページを高解像度Canvasで描画して埋め込む
         const pageW = 1240;
         const pageH = 1754;
 
@@ -1730,11 +1739,9 @@
           canvas.height = pageH;
           const ctx = canvas.getContext("2d");
 
-          // 白背景
           ctx.fillStyle = "#FFFFFF";
           ctx.fillRect(0, 0, pageW, pageH);
 
-          // ページヘッダー
           ctx.fillStyle = "#16422D";
           ctx.font = 'bold 28px "Noto Sans JP", sans-serif';
           ctx.fillText(`領収書・レシート台紙（${formatMonthLabel(state.selectedMonth)}）`, 56, 72);
@@ -1764,14 +1771,12 @@
             const x = marginX + col * (cardW + gap);
             const y = marginTop + row * (cardH + gap);
 
-            // カード枠
             ctx.fillStyle = "#FAFAF8";
             ctx.strokeStyle = "#CBD5E1";
             ctx.lineWidth = 2;
             ctx.fillRect(x, y, cardW, cardH);
             ctx.strokeRect(x, y, cardW, cardH);
 
-            // テキスト情報ヘッダー
             ctx.fillStyle = "#0F172A";
             ctx.font = 'bold 24px "Noto Sans JP", sans-serif';
             const titleText = `${item.date || ""}  ${item.storeName || "名称未設定"}`.slice(0, 24);
@@ -1791,7 +1796,6 @@
               ctx.fillText(`インボイス: ${item.invoiceNumber}`, x + 20, y + 138);
             }
 
-            // 画像描画エリア
             const imgTop = y + 158;
             const imgBoxW = cardW - 40;
             const imgBoxH = cardH - 180;
@@ -1919,7 +1923,15 @@
     }
 
     function setupEventListeners() {
-      // 画面幅変更時の自動テーブル切替（手動切替していない場合）
+      // ローディング手動キャンセル
+      el.btnCancelLoading.addEventListener("click", () => {
+        if (activeAbortController) {
+          activeAbortController.abort();
+        }
+        setLoading(false);
+      });
+
+      // 画面幅変更時の自動テーブル切替
       window.addEventListener("resize", () => {
         if (!state.manualViewOverride) {
           const nextMode = window.innerWidth >= 1024 ? "TABLE" : "CARD";
