@@ -211,8 +211,16 @@
 
     <!-- 一覧ビュー -->
     <section id="view-list" class="space-y-3">
-      <!-- 区分フィルタ＆検索・科目・表示切替 -->
+      <!-- 仕分けフィルタ＆区分フィルタ＆検索・科目・表示切替 -->
       <div class="rounded-2xl bg-surface border border-borderWarm p-3 space-y-2.5 shadow-2xs">
+        <!-- 仕事 / 個人 / 未仕分け フィルター -->
+        <div id="expense-scope-tabs" class="grid grid-cols-4 gap-1 p-1 rounded-xl bg-forest-50/70 border border-forest-100">
+          <button type="button" data-scope="ALL" class="scope-tab min-h-[34px] rounded-lg text-xs font-extrabold bg-forest-800 text-white shadow-2xs transition">全表示</button>
+          <button type="button" data-scope="BUSINESS" class="scope-tab min-h-[34px] rounded-lg text-xs font-bold text-forest-900 hover:bg-white/60 transition">💼 仕事</button>
+          <button type="button" data-scope="UNCLASSIFIED" class="scope-tab min-h-[34px] rounded-lg text-xs font-bold text-amber-800 hover:bg-white/60 transition">⏳ 未仕分け</button>
+          <button type="button" data-scope="PERSONAL" class="scope-tab min-h-[34px] rounded-lg text-xs font-bold text-slate-600 hover:bg-white/60 transition">🏠 個人</button>
+        </div>
+
         <div id="payment-filter-tabs" class="grid grid-cols-4 gap-1 p-1 rounded-xl bg-canvas">
           <button type="button" data-filter="ALL" class="filter-tab min-h-[38px] rounded-xl text-xs font-bold bg-forest-800 text-white shadow-sm transition">すべて</button>
           <button type="button" data-filter="CARD" class="filter-tab min-h-[38px] rounded-xl text-xs font-bold text-slate-600 hover:text-slate-900 transition">カード</button>
@@ -248,7 +256,8 @@
         <table class="w-full text-left border-collapse">
           <thead>
             <tr class="border-b border-borderWarm bg-canvas/80 text-[11px] font-bold text-slate-500">
-              <th class="py-3 pl-4 pr-2">画像</th>
+              <th class="py-3 pl-4 pr-2">仕分け</th>
+              <th class="py-3 px-2">画像</th>
               <th class="py-3 px-3">日付</th>
               <th class="py-3 px-3">店名・支払先 / メモ</th>
               <th class="py-3 px-3">区分</th>
@@ -318,6 +327,17 @@
       <form id="receipt-form" class="flex-1 overflow-y-auto p-5 space-y-4">
         <input id="field-id" type="hidden" />
         <input id="field-payment-group" type="hidden" value="CASH_QR" />
+        <input id="field-expense-scope" type="hidden" value="BUSINESS" />
+
+        <!-- 経費仕分け（仕事 / 個人 / 未仕分け） -->
+        <div>
+          <p class="block text-xs font-bold text-slate-700 mb-1.5">経費仕分け（個人用は合計・税理士出力から自動除外）</p>
+          <div id="expense-scope-selector" class="grid grid-cols-3 gap-2">
+            <button type="button" data-scope="BUSINESS" class="editor-scope-btn min-h-[42px] rounded-xl border-2 border-forest-800 bg-forest-50 text-xs font-extrabold text-forest-900 transition">💼 仕事（経費）</button>
+            <button type="button" data-scope="UNCLASSIFIED" class="editor-scope-btn min-h-[42px] rounded-xl border border-borderWarm bg-canvas text-xs font-bold text-amber-800 transition">⏳ 未仕分け</button>
+            <button type="button" data-scope="PERSONAL" class="editor-scope-btn min-h-[42px] rounded-xl border border-borderWarm bg-canvas text-xs font-bold text-slate-600 transition">🏠 個人（対象外）</button>
+          </div>
+        </div>
 
         <!-- レシート画像プレビュー＆再読み取り -->
         <div class="rounded-2xl bg-canvas border border-borderWarm p-3.5 space-y-2.5">
@@ -478,7 +498,10 @@
       <div class="flex-1 overflow-y-auto p-5 space-y-5">
         <!-- 出力対象の区分 -->
         <div>
-          <p class="text-xs font-bold text-slate-600 mb-2">書き出す区分（CSV・PDF）</p>
+          <div class="flex items-center justify-between mb-2">
+            <p class="text-xs font-bold text-slate-600">書き出す区分（CSV・PDF）</p>
+            <span class="text-[11px] font-bold text-forest-800 bg-forest-50 px-2 py-0.5 rounded-full">※「個人（対象外）」は自動除外</span>
+          </div>
           <div id="export-scope-group" class="grid grid-cols-4 gap-1.5 p-1 rounded-2xl bg-canvas">
             <button type="button" data-scope="ALL" class="export-scope-btn min-h-[40px] rounded-xl text-xs font-bold bg-forest-800 text-white">すべて</button>
             <button type="button" data-scope="CARD" class="export-scope-btn min-h-[40px] rounded-xl text-xs font-bold text-slate-600">カード</button>
@@ -714,6 +737,7 @@
     const state = {
       receipts: [],
       selectedMonth: "ALL",
+      expenseScopeFilter: "ALL",
       paymentFilter: "ALL",
       categoryFilter: "ALL",
       searchQuery: "",
@@ -756,6 +780,7 @@
 
       viewList: document.getElementById("view-list"),
       viewAnalytics: document.getElementById("view-analytics"),
+      expenseScopeTabs: document.getElementById("expense-scope-tabs"),
       paymentFilterTabs: document.getElementById("payment-filter-tabs"),
       searchInput: document.getElementById("search-input"),
       categoryFilter: document.getElementById("category-filter"),
@@ -792,6 +817,8 @@
       fieldStore: document.getElementById("field-store"),
       fieldPaymentGroup: document.getElementById("field-payment-group"),
       paymentGroupSelector: document.getElementById("payment-group-selector"),
+      fieldExpenseScope: document.getElementById("field-expense-scope"),
+      expenseScopeSelector: document.getElementById("expense-scope-selector"),
       fieldCategory: document.getElementById("field-category"),
       fieldPaymentMethod: document.getElementById("field-payment-method"),
       fieldTaxRate: document.getElementById("field-tax-rate"),
@@ -1244,15 +1271,26 @@
     // =========================================================
     // 7. フィルタリング＆集計計算
     // =========================================================
+    function normalizeExpenseScope(r) {
+      return ["BUSINESS", "PERSONAL", "UNCLASSIFIED"].includes(r?.expenseScope) ? r.expenseScope : "BUSINESS";
+    }
+
     function getMonthFilteredReceipts() {
       return state.receipts
         .filter((r) => state.selectedMonth === "ALL" || getMonthKey(r.date) === state.selectedMonth)
         .sort((a, b) => (b.date || "").localeCompare(a.date || "") || (b.updatedAt || 0) - (a.updatedAt || 0));
     }
 
+    // 合計カード・集計・税理士出力用の対象（「個人（対象外）」を除く）
+    function getBusinessTargetReceipts() {
+      return getMonthFilteredReceipts().filter((r) => normalizeExpenseScope(r) !== "PERSONAL");
+    }
+
     function getDisplayReceipts() {
       const q = state.searchQuery.trim().toLowerCase();
       return getMonthFilteredReceipts().filter((r) => {
+        const scope = normalizeExpenseScope(r);
+        if (state.expenseScopeFilter !== "ALL" && scope !== state.expenseScopeFilter) return false;
         if (state.paymentFilter !== "ALL" && r.paymentGroup !== state.paymentFilter) return false;
         if (state.categoryFilter !== "ALL" && r.accountCategory !== state.categoryFilter) return false;
         if (q) {
@@ -1296,7 +1334,8 @@
     }
 
     function renderSummary() {
-      const list = getMonthFilteredReceipts();
+      const list = getBusinessTargetReceipts();
+      const personalCount = getMonthFilteredReceipts().filter((r) => normalizeExpenseScope(r) === "PERSONAL").length;
       let total = 0;
       let invoiceCount = 0;
       let cardSum = 0, cardCnt = 0;
@@ -1319,9 +1358,9 @@
         }
       });
 
-      el.summaryPeriodLabel.textContent = `${formatMonthLabel(state.selectedMonth)} の合計（税込）`;
+      el.summaryPeriodLabel.textContent = `${formatMonthLabel(state.selectedMonth)} の経費合計（税込）`;
       el.summaryTotalAmount.textContent = formatYen(total);
-      el.summaryTotalCount.textContent = `${list.length}件`;
+      el.summaryTotalCount.textContent = personalCount > 0 ? `経費 ${list.length}件（個人 ${personalCount}件除外）` : `${list.length}件`;
       el.summaryInvoiceCount.textContent = `インボイス済: ${invoiceCount} / ${list.length}件`;
 
       el.summaryCardCount.textContent = `${cardCnt}件`;
@@ -1352,6 +1391,17 @@
       return `<span class="inline-block px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-100">現金・PayPay</span>`;
     }
 
+    function getScopeToggleHtml(id, scope) {
+      const s = ["BUSINESS", "PERSONAL", "UNCLASSIFIED"].includes(scope) ? scope : "BUSINESS";
+      if (s === "PERSONAL") {
+        return `<button type="button" data-toggle-scope-id="${escapeHtml(id)}" title="タップで仕分け切替" class="scope-toggle-btn shrink-0 px-2.5 py-1 rounded-full text-[11px] font-bold bg-slate-100 text-slate-600 border border-slate-200 hover:bg-slate-200 transition">🏠 個人</button>`;
+      }
+      if (s === "UNCLASSIFIED") {
+        return `<button type="button" data-toggle-scope-id="${escapeHtml(id)}" title="タップで仕分け切替" class="scope-toggle-btn shrink-0 px-2.5 py-1 rounded-full text-[11px] font-extrabold bg-amber-100 text-amber-900 border border-amber-300 hover:bg-amber-200 transition">⏳ 未仕分け</button>`;
+      }
+      return `<button type="button" data-toggle-scope-id="${escapeHtml(id)}" title="タップで仕分け切替" class="scope-toggle-btn shrink-0 px-2.5 py-1 rounded-full text-[11px] font-extrabold bg-forest-50 text-forest-800 border border-forest-200 hover:bg-forest-100 transition">💼 仕事</button>`;
+    }
+
     function renderReceiptList() {
       const items = getDisplayReceipts();
       updateViewModeButtons();
@@ -1370,6 +1420,8 @@
         el.tableContainer.classList.remove("hidden");
         el.tableBody.innerHTML = items
           .map((r) => {
+            const scope = normalizeExpenseScope(r);
+            const isPersonal = scope === "PERSONAL";
             const thumb = r.imageDataUrl
               ? `<img src="${r.imageDataUrl}" alt="レシート" class="w-10 h-12 rounded-lg object-cover border border-borderWarm bg-canvas" />`
               : `<div class="w-10 h-12 rounded-lg bg-canvas border border-borderWarm flex items-center justify-center text-[10px] text-slate-400 font-bold">なし</div>`;
@@ -1377,8 +1429,9 @@
               ? `<span class="font-mono text-xs text-forest-800 bg-forest-50 px-2 py-0.5 rounded-md">${escapeHtml(r.invoiceNumber)}</span>`
               : `<span class="text-xs text-slate-400">―</span>`;
             return `
-              <tr data-id="${escapeHtml(r.id)}" class="receipt-row hover:bg-canvas/70 cursor-pointer transition">
-                <td class="py-2.5 pl-4 pr-2">${thumb}</td>
+              <tr data-id="${escapeHtml(r.id)}" class="receipt-row hover:bg-canvas/70 cursor-pointer transition ${isPersonal ? "opacity-60 bg-slate-50/60" : ""}">
+                <td class="py-2.5 pl-4 pr-2 whitespace-nowrap">${getScopeToggleHtml(r.id, scope)}</td>
+                <td class="py-2.5 px-2">${thumb}</td>
                 <td class="py-2.5 px-3 whitespace-nowrap text-xs font-semibold text-slate-600">${escapeHtml(r.date || "")}</td>
                 <td class="py-2.5 px-3 max-w-[240px]">
                   <p class="font-bold text-slate-900 truncate">${escapeHtml(r.storeName || "名称未設定")}</p>
@@ -1391,7 +1444,7 @@
                   <span class="ml-1 px-1.5 py-0.5 rounded bg-canvas text-[10px] font-bold">${escapeHtml(r.taxRate || "10%")}</span>
                 </td>
                 <td class="py-2.5 px-3 whitespace-nowrap">${invoiceHtml}</td>
-                <td class="py-2.5 px-3 text-right whitespace-nowrap font-extrabold text-slate-900">${formatYen(r.amount)}</td>
+                <td class="py-2.5 px-3 text-right whitespace-nowrap font-extrabold ${isPersonal ? "line-through text-slate-400" : "text-slate-900"}">${formatYen(r.amount)}</td>
                 <td class="py-2.5 pl-2 pr-4 text-center">
                   <button type="button" class="px-2.5 py-1.5 rounded-lg bg-canvas hover:bg-borderWarm/70 text-xs font-bold text-slate-700">編集</button>
                 </td>
@@ -1404,18 +1457,23 @@
         el.cardsContainer.classList.remove("hidden");
         el.cardsContainer.innerHTML = items
           .map((r) => {
+            const scope = normalizeExpenseScope(r);
+            const isPersonal = scope === "PERSONAL";
             const thumb = r.imageDataUrl
               ? `<img src="${r.imageDataUrl}" alt="レシート" class="w-14 h-16 rounded-xl object-cover border border-borderWarm shrink-0 bg-canvas" />`
               : `<div class="w-14 h-16 rounded-xl bg-canvas border border-borderWarm shrink-0 flex items-center justify-center text-[10px] font-bold text-slate-400">写真なし</div>`;
             return `
-              <article data-id="${escapeHtml(r.id)}" class="receipt-card rounded-2xl bg-surface border border-borderWarm p-3.5 shadow-xs hover:border-forest-200 active:scale-[0.995] cursor-pointer flex items-center gap-3 transition">
+              <article data-id="${escapeHtml(r.id)}" class="receipt-card rounded-2xl bg-surface border border-borderWarm p-3.5 shadow-xs hover:border-forest-200 active:scale-[0.995] cursor-pointer flex items-center gap-3 transition ${isPersonal ? "opacity-65 bg-slate-50/70" : ""}">
                 ${thumb}
                 <div class="flex-1 min-w-0">
                   <div class="flex items-center justify-between gap-2">
-                    <span class="text-[11px] font-semibold text-slate-400">${escapeHtml(r.date || "")}</span>
-                    <span class="text-base font-extrabold text-slate-900 shrink-0">${formatYen(r.amount)}</span>
+                    <div class="flex items-center gap-1.5 min-w-0">
+                      ${getScopeToggleHtml(r.id, scope)}
+                      <span class="text-[11px] font-semibold text-slate-400 truncate">${escapeHtml(r.date || "")}</span>
+                    </div>
+                    <span class="text-base font-extrabold shrink-0 ${isPersonal ? "line-through text-slate-400" : "text-slate-900"}">${formatYen(r.amount)}</span>
                   </div>
-                  <h3 class="text-sm font-extrabold text-slate-900 truncate mt-0.5">${escapeHtml(r.storeName || "名称未設定")}</h3>
+                  <h3 class="text-sm font-extrabold text-slate-900 truncate mt-1">${escapeHtml(r.storeName || "名称未設定")}</h3>
                   ${r.memo ? `<p class="text-xs text-slate-500 truncate mt-0.5">${escapeHtml(r.memo)}</p>` : ""}
                   <div class="flex flex-wrap items-center gap-1.5 mt-2">
                     ${getGroupBadgeHtml(r.paymentGroup)}
@@ -1432,7 +1490,7 @@
     }
 
     function renderAnalytics() {
-      const list = getMonthFilteredReceipts();
+      const list = getBusinessTargetReceipts();
       const total = list.reduce((s, r) => s + (Number(r.amount) || 0), 0);
 
       const groups = [
@@ -1515,6 +1573,25 @@
     // =========================================================
     // 9. エディタモーダル＆下書き自動退避
     // =========================================================
+    function setExpenseScopeUI(scope) {
+      const normalized = ["BUSINESS", "PERSONAL", "UNCLASSIFIED"].includes(scope) ? scope : "BUSINESS";
+      el.fieldExpenseScope.value = normalized;
+      el.expenseScopeSelector.querySelectorAll(".editor-scope-btn").forEach((btn) => {
+        const active = btn.dataset.scope === normalized;
+        if (active) {
+          if (normalized === "PERSONAL") {
+            btn.className = "editor-scope-btn min-h-[42px] rounded-xl border-2 border-slate-500 bg-slate-100 text-xs font-extrabold text-slate-800 transition";
+          } else if (normalized === "UNCLASSIFIED") {
+            btn.className = "editor-scope-btn min-h-[42px] rounded-xl border-2 border-amber-500 bg-amber-50 text-xs font-extrabold text-amber-900 transition";
+          } else {
+            btn.className = "editor-scope-btn min-h-[42px] rounded-xl border-2 border-forest-800 bg-forest-50 text-xs font-extrabold text-forest-900 transition";
+          }
+        } else {
+          btn.className = "editor-scope-btn min-h-[42px] rounded-xl border border-borderWarm bg-canvas text-xs font-bold text-slate-600 transition";
+        }
+      });
+    }
+
     function setPaymentGroupUI(group) {
       const normalized = ["CARD", "CASH_QR", "TAX"].includes(group) ? group : "CASH_QR";
       el.fieldPaymentGroup.value = normalized;
@@ -1553,6 +1630,7 @@
       try {
         const draft = {
           id: el.fieldId.value,
+          expenseScope: el.fieldExpenseScope.value,
           date: el.fieldDate.value,
           amount: el.fieldAmount.value,
           storeName: el.fieldStore.value,
@@ -1600,6 +1678,7 @@
       const isEdit = Boolean(initialData && initialData.id);
       el.editorModalTitle.textContent = isEdit ? "レシートの確認・編集" : "レシートの登録";
       el.fieldId.value = isEdit ? initialData.id : "";
+      setExpenseScopeUI(initialData?.expenseScope || "BUSINESS");
       el.fieldDate.value = initialData?.date || getTodayString();
       el.fieldAmount.value = initialData?.amount !== undefined && initialData?.amount !== "" ? initialData.amount : "";
       el.fieldStore.value = initialData?.storeName || "";
@@ -1691,7 +1770,7 @@
     // 10. CSV・PDF・JSON書き出し＆復元
     // =========================================================
     function getExportTargetReceipts() {
-      return getMonthFilteredReceipts().filter(
+      return getBusinessTargetReceipts().filter(
         (r) => state.exportScope === "ALL" || r.paymentGroup === state.exportScope
       );
     }
@@ -1995,6 +2074,22 @@
         renderAll();
       });
 
+      // 仕分け（仕事 / 個人 / 未仕分け）フィルタタブ
+      el.expenseScopeTabs.addEventListener("click", (e) => {
+        const btn = e.target.closest(".scope-tab");
+        if (!btn) return;
+        state.expenseScopeFilter = btn.dataset.scope || "ALL";
+        el.expenseScopeTabs.querySelectorAll(".scope-tab").forEach((b) => {
+          const active = b.dataset.scope === state.expenseScopeFilter;
+          if (active) {
+            b.className = "scope-tab min-h-[34px] rounded-lg text-xs font-extrabold bg-forest-800 text-white shadow-2xs transition";
+          } else {
+            b.className = "scope-tab min-h-[34px] rounded-lg text-xs font-bold text-slate-700 hover:bg-white/60 transition";
+          }
+        });
+        renderReceiptList();
+      });
+
       // 区分フィルタタブ
       el.paymentFilterTabs.addEventListener("click", (e) => {
         const btn = e.target.closest(".filter-tab");
@@ -2017,38 +2112,38 @@
         renderReceiptList();
       });
 
-      // 検索＆勘定科目フィルタ
-      el.searchInput.addEventListener("input", () => {
-        state.searchQuery = el.searchInput.value;
-        renderReceiptList();
-      });
-      el.categoryFilter.addEventListener("change", () => {
-        state.categoryFilter = el.categoryFilter.value;
-        renderReceiptList();
-      });
+      // カード・テーブル行クリックで編集モーダルを開く（仕分けバッジはワンタップ切替）
+      const cycleExpenseScope = async (id) => {
+        const item = state.receipts.find((r) => r.id === id);
+        if (!item) return;
+        const current = normalizeExpenseScope(item);
+        const next = current === "BUSINESS" ? "PERSONAL" : current === "PERSONAL" ? "UNCLASSIFIED" : "BUSINESS";
+        const label = next === "BUSINESS" ? "💼 仕事（経費）" : next === "PERSONAL" ? "🏠 個人（対象外）" : "⏳ 未仕分け";
+        await saveReceiptRecord({ ...item, expenseScope: next, updatedAt: Date.now() });
+        showToast(`「${label}」に切り替えました`, "info");
+      };
 
-      // 表示切替（表 / カード）
-      el.btnViewTable.addEventListener("click", () => {
-        state.viewMode = "TABLE";
-        state.manualViewOverride = true;
-        renderReceiptList();
-      });
-      el.btnViewCard.addEventListener("click", () => {
-        state.viewMode = "CARD";
-        state.manualViewOverride = true;
-        renderReceiptList();
-      });
-
-      // カード・テーブル行クリックで編集モーダルを開く
       const openItemById = (id) => {
         const item = state.receipts.find((r) => r.id === id);
         if (item) openEditorModal(item);
       };
       el.cardsContainer.addEventListener("click", (e) => {
+        const toggleBtn = e.target.closest(".scope-toggle-btn");
+        if (toggleBtn) {
+          e.stopPropagation();
+          cycleExpenseScope(toggleBtn.dataset.toggleScopeId);
+          return;
+        }
         const card = e.target.closest(".receipt-card");
         if (card) openItemById(card.dataset.id);
       });
       el.tableBody.addEventListener("click", (e) => {
+        const toggleBtn = e.target.closest(".scope-toggle-btn");
+        if (toggleBtn) {
+          e.stopPropagation();
+          cycleExpenseScope(toggleBtn.dataset.toggleScopeId);
+          return;
+        }
         const row = e.target.closest(".receipt-row");
         if (row) openItemById(row.dataset.id);
       });
@@ -2115,11 +2210,11 @@
         if (ACCOUNT_CATEGORIES.includes(preset.accountCategory)) {
           el.fieldCategory.value = preset.accountCategory;
         }
-        el.fieldTaxRate.value = preset.taxRate;
-        el.fieldMemo.value = preset.memo;
+      el.expenseScopeSelector.addEventListener("click", (e) => {
+        const btn = e.target.closest(".editor-scope-btn");
+        if (!btn) return;
+        setExpenseScopeUI(btn.dataset.scope);
         saveDraft();
-        showToast(`「${preset.storeName}」をセットしました！金額を入力してください`);
-        el.fieldAmount.focus();
       });
 
       el.paymentGroupSelector.addEventListener("click", (e) => {
@@ -2192,6 +2287,7 @@
         e.preventDefault();
         const record = {
           id: el.fieldId.value || generateId(),
+          expenseScope: el.fieldExpenseScope.value || "BUSINESS",
           date: el.fieldDate.value || getTodayString(),
           amount: Math.max(0, Math.round(Number(el.fieldAmount.value) || 0)),
           storeName: el.fieldStore.value.trim() || "名称未設定",
