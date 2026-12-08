@@ -81,6 +81,21 @@
   <!-- メインコンテンツ -->
   <main class="flex-1 max-w-6xl w-full mx-auto px-4 pt-3 pb-28 space-y-3.5">
 
+    <!-- バックグラウンド連続スキャン進行バー（画面ロックなし） -->
+    <div id="bg-queue-banner" class="hidden rounded-2xl bg-forest-900 text-white px-4 py-3 flex items-center justify-between gap-3 shadow-md">
+      <div class="flex items-center gap-3 min-w-0">
+        <div class="w-5 h-5 rounded-full border-2 border-forest-100/40 border-t-white animate-spin shrink-0"></div>
+        <div class="min-w-0">
+          <p id="bg-queue-status-text" class="text-xs font-extrabold truncate">裏側でAI読み取り中...</p>
+          <p id="bg-queue-sub-text" class="text-[11px] text-forest-100 truncate">待たずに次のレシートを撮影できます</p>
+        </div>
+      </div>
+      <button id="btn-bg-queue-next" type="button"
+        class="shrink-0 px-3 py-1.5 rounded-xl bg-white text-forest-900 text-xs font-extrabold shadow-xs hover:bg-forest-50 transition">
+        📷 次を撮る
+      </button>
+    </div>
+
     <!-- 未完了下書き復元バナー -->
     <div id="draft-banner" class="hidden rounded-2xl bg-amber-50 border border-amber-200 px-4 py-3 flex items-center justify-between gap-3 shadow-2xs">
       <div class="min-w-0">
@@ -135,6 +150,19 @@
     <section id="view-list" class="space-y-3">
       <!-- 仕分けフィルタ＆区分フィルタ＆検索・科目・表示切替 -->
       <div class="rounded-2xl bg-surface border border-borderWarm p-3 space-y-2.5 shadow-2xs">
+        <!-- 連続スキャン＆自己学習ステータスバー -->
+        <div class="flex items-center justify-between gap-2 pb-1 border-b border-borderWarm/70">
+          <div class="flex items-center gap-1.5 min-w-0">
+            <span class="text-xs">⚡</span>
+            <span class="text-[11px] font-extrabold text-slate-700 truncate">連続スキャン（裏側AI処理）</span>
+            <span id="learned-count-pill" class="px-2 py-0.5 rounded-full bg-forest-50 border border-forest-100 text-[10px] font-extrabold text-forest-800 shrink-0">🧠 学習 0店</span>
+          </div>
+          <button id="btn-toggle-bg-scan" type="button"
+            class="shrink-0 px-3 py-1 rounded-full bg-forest-800 text-white text-[11px] font-extrabold transition">
+            ON（待ち時間0）
+          </button>
+        </div>
+
         <!-- 仕事 / 個人 / 未仕分け フィルター -->
         <div id="expense-scope-tabs" class="grid grid-cols-4 gap-1 p-1 rounded-xl bg-forest-50/70 border border-forest-100">
           <button type="button" data-scope="ALL" class="scope-tab min-h-[34px] rounded-lg text-xs font-extrabold bg-forest-800 text-white shadow-2xs transition">全表示</button>
@@ -337,7 +365,10 @@
 
         <!-- 店名・支払先 -->
         <div>
-          <label for="field-store" class="block text-xs font-bold text-slate-700 mb-1">店名・支払先</label>
+          <div class="flex items-center justify-between gap-2 mb-1">
+            <label for="field-store" class="block text-xs font-bold text-slate-700">店名・支払先</label>
+            <span id="editor-learned-badge" class="hidden px-2 py-0.5 rounded-full bg-forest-50 border border-forest-200 text-[10px] font-extrabold text-forest-800">🧠 学習ルール自動適用</span>
+          </div>
           <input id="field-store" type="text" placeholder="例: セブン-イレブン、〇〇税務署"
             class="w-full min-h-[46px] px-3.5 py-2 rounded-xl bg-canvas border border-borderWarm text-sm font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-forest-600/25 focus:border-forest-600" />
         </div>
@@ -611,6 +642,17 @@
 
         <div class="pt-3 border-t border-borderWarm flex items-center justify-between gap-3">
           <div class="min-w-0">
+            <p class="text-xs font-extrabold text-slate-800">自己学習辞書・最速モデル</p>
+            <p id="settings-learned-info" class="text-[11px] text-slate-500 mt-0.5">学習済み店舗: 0店 / モデル: 自動最適化</p>
+          </div>
+          <button id="btn-reset-learned" type="button"
+            class="min-h-[40px] px-3 rounded-xl bg-canvas hover:bg-rose-50 border border-borderWarm text-[11px] font-bold text-slate-700 shrink-0 transition">
+            辞書再学習
+          </button>
+        </div>
+
+        <div class="pt-3 border-t border-borderWarm flex items-center justify-between gap-3">
+          <div class="min-w-0">
             <p class="text-xs font-extrabold text-slate-800">保存済み画像の軽量圧縮</p>
             <p id="storage-usage-text" class="text-[11px] text-slate-500 mt-0.5">既存の写真も軽量化してバックアップを軽くします</p>
           </div>
@@ -674,6 +716,9 @@
     const DRAFT_STORAGE_KEY = "receipt_manager_draft_v1";
     const API_KEY_STORAGE_KEY = "receipt_manager_gemini_apikey_v1";
     const DOCK_OFFSET_STORAGE_KEY = "receipt_manager_dock_offset_v1";
+    const LEARNED_RULES_STORAGE_KEY = "receipt_manager_learned_rules_v1";
+    const CACHED_MODEL_STORAGE_KEY = "receipt_manager_cached_model_v1";
+    const BG_SCAN_MODE_STORAGE_KEY = "receipt_manager_bg_scan_mode_v1";
 
     // 768px以下ならGeminiの画像処理が単一タイル（258トークン）で完結し、4タイル分割より大幅に高速化
     const OCR_IMAGE_MAX_DIM = 768;
@@ -728,6 +773,16 @@
 
     let apiKey = "";
     let dockOffsetEnabled = true;
+    let bgScanModeEnabled = true;
+    let cachedFastModel = "";
+    let learnedRules = { byInvoice: {}, byStore: {} };
+
+    // バックグラウンド連続スキャンキュー状態
+    let bgScanQueue = [];
+    let bgScanActiveCount = 0;
+    let bgScanSessionTotal = 0;
+    let bgScanSessionDone = 0;
+    const BG_SCAN_CONCURRENCY = 2;
 
     let currentEditorOcrImage = "";
     let currentEditorStorageImage = "";
@@ -741,6 +796,16 @@
     // 3. DOM参照キャッシュ
     // =========================================================================
     const el = {
+      bgQueueBanner: document.getElementById("bg-queue-banner"),
+      bgQueueStatusText: document.getElementById("bg-queue-status-text"),
+      bgQueueSubText: document.getElementById("bg-queue-sub-text"),
+      btnBgQueueNext: document.getElementById("btn-bg-queue-next"),
+      btnToggleBgScan: document.getElementById("btn-toggle-bg-scan"),
+      learnedCountPill: document.getElementById("learned-count-pill"),
+      editorLearnedBadge: document.getElementById("editor-learned-badge"),
+      settingsLearnedInfo: document.getElementById("settings-learned-info"),
+      btnResetLearned: document.getElementById("btn-reset-learned"),
+
       monthPills: document.getElementById("month-pills"),
       draftBanner: document.getElementById("draft-banner"),
       draftBannerDetail: document.getElementById("draft-banner-detail"),
@@ -1135,83 +1200,248 @@
     }
 
     // =========================================================================
+    // 5.5 自己学習エンジン（店舗・インボイス番号から仕分け＆科目を自動記憶）
+    // =========================================================================
+    function normalizeStoreKey(storeName) {
+      if (!storeName) return "";
+      return String(storeName)
+        .trim()
+        .toLowerCase()
+        .replace(/[\s　・\-ー_()（）「」【】]/g, "");
+    }
+
+    function loadLearnedRules() {
+      try {
+        const raw = localStorage.getItem(LEARNED_RULES_STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === "object") {
+            learnedRules = {
+              byInvoice: parsed.byInvoice || {},
+              byStore: parsed.byStore || {}
+            };
+          }
+        }
+      } catch {
+        learnedRules = { byInvoice: {}, byStore: {} };
+      }
+    }
+
+    function saveLearnedRules() {
+      try {
+        localStorage.setItem(LEARNED_RULES_STORAGE_KEY, JSON.stringify(learnedRules));
+      } catch {
+        // ignore quota
+      }
+      updateLearnedStatsUi();
+    }
+
+    function learnFromReceipt(rec) {
+      if (!rec) return;
+      const storeKey = normalizeStoreKey(rec.store);
+      const invKey = String(rec.invoiceNumber || "").trim().toUpperCase();
+      if (!storeKey && !invKey) return;
+
+      const rule = {
+        store: rec.store || "",
+        category: rec.category || "消耗品費",
+        paymentGroup: rec.paymentGroup || "CASH_QR",
+        paymentMethod: rec.paymentMethod || "現金",
+        taxRate: rec.taxRate || "10%",
+        expenseScope: rec.expenseScope || "BUSINESS",
+        tripTag: rec.tripTag || "",
+        updatedAt: Date.now()
+      };
+
+      if (invKey && /^T\d{13}$/.test(invKey)) {
+        const prev = learnedRules.byInvoice[invKey];
+        learnedRules.byInvoice[invKey] = { ...rule, count: (prev?.count || 0) + 1 };
+      }
+      if (storeKey && storeKey.length >= 2) {
+        const prev = learnedRules.byStore[storeKey];
+        learnedRules.byStore[storeKey] = { ...rule, count: (prev?.count || 0) + 1 };
+      }
+      saveLearnedRules();
+    }
+
+    function rebuildLearnedRulesFromReceipts() {
+      learnedRules = { byInvoice: {}, byStore: {} };
+      const sortedOldToNew = [...receipts].sort((a, b) => (a.updatedAt || 0) - (b.updatedAt || 0));
+      for (const r of sortedOldToNew) {
+        if (!r.store || r.store.includes("AI読取失敗")) continue;
+        learnFromReceipt(r);
+      }
+      saveLearnedRules();
+    }
+
+    function findLearnedRule(store, invoiceNumber) {
+      const invKey = String(invoiceNumber || "").trim().toUpperCase();
+      if (invKey && learnedRules.byInvoice[invKey]) {
+        return learnedRules.byInvoice[invKey];
+      }
+      const storeKey = normalizeStoreKey(store);
+      if (!storeKey || storeKey.length < 2) return null;
+      if (learnedRules.byStore[storeKey]) {
+        return learnedRules.byStore[storeKey];
+      }
+      // 部分一致（例: 「セブンイレブン新宿店」→「セブンイレブン」）
+      for (const [k, rule] of Object.entries(learnedRules.byStore)) {
+        if (k.length >= 3 && (storeKey.includes(k) || k.includes(storeKey))) {
+          return rule;
+        }
+      }
+      return null;
+    }
+
+    function applyLearnedRuleToOcrItem(item) {
+      const rule = findLearnedRule(item.store, item.invoiceNumber);
+      if (!rule) return { ...item, _learnedApplied: false };
+      return {
+        ...item,
+        category: CATEGORIES.includes(rule.category) ? rule.category : item.category,
+        paymentGroup: rule.paymentGroup || item.paymentGroup,
+        paymentMethod: rule.paymentMethod || item.paymentMethod,
+        taxRate: rule.taxRate || item.taxRate,
+        expenseScope: rule.expenseScope || item.expenseScope,
+        tripTag: item.tripTag || rule.tripTag || "",
+        _learnedApplied: true
+      };
+    }
+
+    function updateLearnedStatsUi() {
+      const storeCount = Object.keys(learnedRules.byStore || {}).length;
+      const invCount = Object.keys(learnedRules.byInvoice || {}).length;
+      const totalRules = Math.max(storeCount, invCount);
+      if (el.learnedCountPill) {
+        el.learnedCountPill.textContent = `🧠 学習 ${totalRules}店`;
+      }
+      if (el.settingsLearnedInfo) {
+        el.settingsLearnedInfo.textContent = `学習済み店舗: ${totalRules}店 / 最速モデル: ${cachedFastModel || "自動検出待ち"}`;
+      }
+    }
+
+    function updateBgScanModeUi() {
+      if (!el.btnToggleBgScan) return;
+      if (bgScanModeEnabled) {
+        el.btnToggleBgScan.textContent = "ON（待ち時間0）";
+        el.btnToggleBgScan.className = "shrink-0 px-3 py-1 rounded-full bg-forest-800 text-white text-[11px] font-extrabold transition";
+      } else {
+        el.btnToggleBgScan.textContent = "OFF（1枚ずつ確認）";
+        el.btnToggleBgScan.className = "shrink-0 px-3 py-1 rounded-full bg-canvas border border-borderWarm text-slate-600 text-[11px] font-bold transition";
+      }
+    }
+
+    // =========================================================================
     // 6. 画像軽量圧縮（単一タイル最適化）
     // =========================================================================
-    function compressImageFile(file, maxDim = OCR_IMAGE_MAX_DIM, quality = OCR_IMAGE_QUALITY) {
+    function compressDataUrl(dataUrl, maxDim, quality) {
       return new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => {
-          const img = new Image();
-          img.onload = () => {
-            let w = img.width;
-            let h = img.height;
-            if (w > maxDim || h > maxDim) {
-              if (w >= h) {
-                h = Math.round((h * maxDim) / w);
-                w = maxDim;
-              } else {
-                w = Math.round((w * maxDim) / h);
-                h = maxDim;
-              }
+        const img = new Image();
+        img.onload = () => {
+          try {
+            let { width, height } = img;
+            if (width > maxDim || height > maxDim) {
+              const ratio = Math.min(maxDim / width, maxDim / height);
+              width = Math.max(1, Math.round(width * ratio));
+              height = Math.max(1, Math.round(height * ratio));
             }
             const canvas = document.createElement("canvas");
-            canvas.width = w;
-            canvas.height = h;
+            canvas.width = width;
+            canvas.height = height;
             const ctx = canvas.getContext("2d");
             ctx.fillStyle = "#FFFFFF";
-            ctx.fillRect(0, 0, w, h);
-            ctx.drawImage(img, 0, 0, w, h);
+            ctx.fillRect(0, 0, width, height);
+            ctx.drawImage(img, 0, 0, width, height);
             resolve(canvas.toDataURL("image/jpeg", quality));
-          };
-          img.onerror = () => reject(new Error("画像のデコードに失敗しました"));
-          img.src = reader.result;
+          } catch (err) {
+            reject(err);
+          }
+        };
+        img.onerror = () => reject(new Error("画像のデコードに失敗しました"));
+        img.src = dataUrl;
+      });
+    }
+
+    function compressImageFile(file, maxDim, quality) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = async () => {
+          try {
+            const compressed = await compressDataUrl(reader.result, maxDim, quality);
+            resolve(compressed);
+          } catch (err) {
+            reject(err);
+          }
         };
         reader.onerror = () => reject(new Error("ファイルの読み込みに失敗しました"));
         reader.readAsDataURL(file);
       });
     }
 
-    function compressDataUrl(dataUrl, maxDim = STORAGE_IMAGE_MAX_DIM, quality = STORAGE_IMAGE_QUALITY) {
-      return new Promise((resolve) => {
-        if (!dataUrl || !dataUrl.startsWith("data:image")) {
-          resolve(dataUrl || "");
-          return;
-        }
-        const img = new Image();
-        img.onload = () => {
-          let w = img.width;
-          let h = img.height;
-          if (w > maxDim || h > maxDim) {
-            if (w >= h) {
-              h = Math.round((h * maxDim) / w);
-              w = maxDim;
-            } else {
-              w = Math.round((w * maxDim) / h);
-              h = maxDim;
-            }
-          }
-          const canvas = document.createElement("canvas");
-          canvas.width = w;
-          canvas.height = h;
-          const ctx = canvas.getContext("2d");
-          ctx.fillStyle = "#FFFFFF";
-          ctx.fillRect(0, 0, w, h);
-          ctx.drawImage(img, 0, 0, w, h);
-          resolve(canvas.toDataURL("image/jpeg", quality));
-        };
-        img.onerror = () => resolve(dataUrl);
-        img.src = dataUrl;
-      });
+    // =========================================================================
+    // 7. Gemini AI 高速レシート読み取り（最速モデル直行キャッシュ・単一タイル）
+    // =========================================================================
+    const FALLBACK_GEMINI_MODELS = [
+      "gemini-3.5-flash-lite",
+      "gemini-2.5-flash-lite",
+      "gemini-3.5-flash",
+      "gemini-2.5-flash",
+      "gemini-3-flash"
+    ];
+
+    function getOrderedGeminiModels() {
+      const list = [];
+      if (cachedFastModel) list.push(cachedFastModel);
+      for (const m of FALLBACK_GEMINI_MODELS) {
+        if (!list.includes(m)) list.push(m);
+      }
+      return list;
     }
 
-    // =========================================================================
-    // 7. Gemini AI 高速レシート読み取り（単一タイル・構造化出力・複数枚対応）
-    // =========================================================================
-    const FAST_GEMINI_MODELS = [
-      "gemini-3.5-flash-lite",
-      "gemini-3.8-flash",
-      "gemini-3.5-flash"
-    ];
+    function setCachedFastModel(modelName) {
+      if (!modelName || cachedFastModel === modelName) return;
+      cachedFastModel = modelName;
+      try {
+        localStorage.setItem(CACHED_MODEL_STORAGE_KEY, modelName);
+      } catch {
+        // ignore
+      }
+      updateLearnedStatsUi();
+    }
+
+    // 起動時に裏側で1回だけ利用可能な最速モデルを自動検出し、404リトライのロスをゼロにする
+    async function discoverFastestModelInBackground() {
+      if (!apiKey || cachedFastModel) return;
+      try {
+        const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`);
+        if (!res.ok) return;
+        const data = await res.json();
+        const available = (data.models || [])
+          .filter((m) => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes("generateContent"))
+          .map((m) => String(m.name || "").replace(/^models\//, ""));
+
+        if (available.length === 0) return;
+
+        // 優先順：最新の flash-lite → flash
+        const priorityPatterns = [
+          /^gemini-3\.5-flash-lite/,
+          /^gemini-3.*flash-lite/,
+          /^gemini-2\.5-flash-lite/,
+          /^gemini-3\.5-flash(?!-lite)/,
+          /^gemini-3.*flash(?!-lite)/,
+          /^gemini-2\.5-flash(?!-lite)/
+        ];
+        for (const pat of priorityPatterns) {
+          const hit = available.find((name) => pat.test(name) && !name.includes("thinking") && !name.includes("tts") && !name.includes("image"));
+          if (hit) {
+            setCachedFastModel(hit);
+            return;
+          }
+        }
+      } catch {
+        // サイレント失敗でOK（フォールバックが動く）
+      }
+    }
 
     const OCR_RESPONSE_SCHEMA = {
       type: "ARRAY",
@@ -1377,16 +1607,17 @@
         throw err;
       }
 
-      const json = await res.json();
-      const text = json?.candidates?.[0]?.content?.parts?.[0]?.text || "";
-      const items = parseJsonFromAiText(text);
-      if (!items || items.length === 0) {
-        throw new Error("レシート項目を抽出できませんでした");
+      const data = await res.json();
+      const parts = data?.candidates?.[0]?.content?.parts || [];
+      const text = parts.map((p) => p.text || "").join("\n").trim();
+      const parsed = parseJsonFromAiText(text);
+      if (!parsed || parsed.length === 0) {
+        throw new Error("レシートの内容を読み取れませんでした");
       }
-      return items.map(normalizeAiResultItem);
+      return parsed.map(normalizeAiResultItem);
     }
 
-    async function runAiOcrOnDataUrl(ocrDataUrl) {
+    async function runAiOcrOnDataUrl(ocrDataUrl, { silent = false } = {}) {
       if (!apiKey) {
         throw new Error("Gemini APIキーが未設定です。右上の⚙設定からAPIキーを保存してください。");
       }
@@ -1394,37 +1625,47 @@
       const base64Data = ocrDataUrl.split(",")[1];
       if (!base64Data) throw new Error("画像データが不正です");
 
-      activeAbortController = new AbortController();
+      const controller = silent ? new AbortController() : (activeAbortController = new AbortController());
+      const models = getOrderedGeminiModels();
       let lastError = null;
 
-      for (let i = 0; i < FAST_GEMINI_MODELS.length; i++) {
-        const modelName = FAST_GEMINI_MODELS[i];
-        setLoading(
-          true,
-          "AIがレシートを読み取り中...",
-          `単一タイル高速モードで解析中（${modelName}）`
-        );
+      for (let i = 0; i < models.length; i++) {
+        const modelName = models[i];
+        if (!silent) {
+          setLoading(
+            true,
+            "AIがレシートを読み取り中...",
+            `最速直行モードで解析中（${modelName}）`
+          );
+        }
         try {
           const results = await callGeminiVisionSingleModel(
             modelName,
             base64Data,
-            activeAbortController.signal
+            controller.signal
           );
-          activeAbortController = null;
-          return results;
+          // 成功したモデルをキャッシュして次回から一発直行！
+          setCachedFastModel(modelName);
+          if (!silent) activeAbortController = null;
+          return results.map(applyLearnedRuleToOcrItem);
         } catch (err) {
           if (err.message === "USER_ABORT") {
-            activeAbortController = null;
+            if (!silent) activeAbortController = null;
             throw err;
           }
           lastError = err;
+          // キャッシュモデルが404等で無効化されていたらクリア
+          if (modelName === cachedFastModel && (err.status === 404 || err.status === 400)) {
+            cachedFastModel = "";
+            localStorage.removeItem(CACHED_MODEL_STORAGE_KEY);
+          }
           if (err.status === 401 || err.status === 403) {
             break;
           }
         }
       }
 
-      activeAbortController = null;
+      if (!silent) activeAbortController = null;
       if (lastError && lastError.message === "TIMEOUT") {
         throw new Error("サーバー応答が混み合っています（タイムアウト）。再試行するか手動入力してください。");
       }
@@ -1580,6 +1821,7 @@
       const nextScope = cycleScopeValue(receipts[idx].expenseScope);
       receipts[idx] = { ...receipts[idx], expenseScope: nextScope, updatedAt: Date.now() };
       await saveReceiptToDB(receipts[idx]);
+      learnFromReceipt(receipts[idx]);
       showToast(`仕分けを「${SCOPE_META[nextScope].label}」に変更しました`);
       refreshAllViews();
     }
@@ -1859,6 +2101,14 @@
       el.deleteConfirmBox.classList.add("hidden");
       renderTripTagSuggestions();
 
+      if (el.editorLearnedBadge) {
+        if (initial && initial._learnedApplied) {
+          el.editorLearnedBadge.classList.remove("hidden");
+        } else {
+          el.editorLearnedBadge.classList.add("hidden");
+        }
+      }
+
       const isEdit = Boolean(initial && initial.id);
       el.editorModalTitle.textContent = isEdit ? "レシートの編集" : "レシートの登録";
       el.fieldId.value = isEdit ? initial.id : "";
@@ -1991,6 +2241,7 @@
       }
 
       await saveReceiptToDB(finalRecord);
+      learnFromReceipt(finalRecord);
       closeEditorModal(true);
       refreshAllViews();
       showToast("レシートを保存しました！");
@@ -2094,6 +2345,7 @@
       );
 
       await saveManyReceiptsToDB(records);
+      records.forEach((r) => learnFromReceipt(r));
       receipts = [...records, ...receipts];
       el.modalBatch.classList.add("hidden");
       refreshAllViews();
@@ -2101,8 +2353,121 @@
     }
 
     // =========================================================================
-    // 11. 写真選択＆AIスキャンフロー
+    // 11. 写真選択＆AIスキャンフロー（バックグラウンド連続撮影キュー対応）
     // =========================================================================
+    function updateBgQueueBanner() {
+      const remaining = bgScanQueue.length + bgScanActiveCount;
+      if (remaining === 0) {
+        el.bgQueueBanner.classList.add("hidden");
+        bgScanSessionTotal = 0;
+        bgScanSessionDone = 0;
+        return;
+      }
+      el.bgQueueBanner.classList.remove("hidden");
+      el.bgQueueStatusText.textContent = `裏側でAI解析中...（残り ${remaining} 枚 / 完了 ${bgScanSessionDone} 枚）`;
+      el.bgQueueSubText.textContent = "待たずに右のボタンから次のレシートを撮影できます";
+    }
+
+    async function enqueueBackgroundScanFiles(fileList) {
+      const files = Array.from(fileList || []).filter(Boolean);
+      if (files.length === 0) return;
+
+      if (!apiKey) {
+        handleSelectedPhotoFile(files[0], false);
+        return;
+      }
+
+      showToast(`📷 ${files.length}枚を受け付けました！裏側でAI読み取りします`);
+      for (const file of files) {
+        try {
+          const optimizedUrl = await compressImageFile(file, OCR_IMAGE_MAX_DIM, OCR_IMAGE_QUALITY);
+          bgScanQueue.push({ imageDataUrl: optimizedUrl });
+          bgScanSessionTotal++;
+          updateBgQueueBanner();
+          pumpBackgroundScanQueue();
+        } catch {
+          showToast("画像の読み込みに失敗しました", "error");
+        }
+      }
+    }
+
+    function pumpBackgroundScanQueue() {
+      while (bgScanActiveCount < BG_SCAN_CONCURRENCY && bgScanQueue.length > 0) {
+        const job = bgScanQueue.shift();
+        bgScanActiveCount++;
+        updateBgQueueBanner();
+        processSingleBackgroundJob(job).finally(() => {
+          bgScanActiveCount--;
+          bgScanSessionDone++;
+          updateBgQueueBanner();
+          pumpBackgroundScanQueue();
+        });
+      }
+    }
+
+    async function processSingleBackgroundJob(job) {
+      try {
+        const items = await runAiOcrOnDataUrl(job.imageDataUrl, { silent: true });
+        const storageImg = await compressDataUrl(job.imageDataUrl, STORAGE_IMAGE_MAX_DIM, STORAGE_IMAGE_QUALITY);
+        const newRecords = [];
+        let learnedCount = 0;
+        let dupCount = 0;
+
+        items.forEach((item, idx) => {
+          const dups = findDuplicateReceipts(item.date, item.amount);
+          const isDup = dups.length > 0;
+          if (isDup) dupCount++;
+          if (item._learnedApplied) learnedCount++;
+
+          const memo = isDup
+            ? (item.memo ? `[重複候補] ${item.memo}` : "[重複候補・要確認]")
+            : item.memo;
+
+          newRecords.push(
+            normalizeReceiptRecord({
+              ...item,
+              id: "rcpt_" + (Date.now() + idx) + "_" + Math.random().toString(36).slice(2, 7),
+              expenseScope: isDup ? "UNCLASSIFIED" : (item._learnedApplied ? item.expenseScope : "UNCLASSIFIED"),
+              memo,
+              imageDataUrl: storageImg,
+              createdAt: Date.now() + idx,
+              updatedAt: Date.now() + idx
+            })
+          );
+        });
+
+        await saveManyReceiptsToDB(newRecords);
+        receipts = [...newRecords, ...receipts];
+        refreshAllViews();
+
+        if (newRecords.length === 1) {
+          const r = newRecords[0];
+          const suffix = dupCount > 0 ? "（⚠️重複候補）" : learnedCount > 0 ? "（🧠学習自動仕分け）" : "（⏳未仕分けに追加）";
+          showToast(`✅ ${r.store || "レシート"} ${formatYen(r.amount)} ${suffix}`);
+        } else {
+          showToast(`✅ ${newRecords.length}枚のレシートを裏側で自動登録しました！`);
+        }
+      } catch (err) {
+        // 失敗しても写真を失わないよう未仕分けレコードとして安全保存
+        const storageImg = await compressDataUrl(job.imageDataUrl, STORAGE_IMAGE_MAX_DIM, STORAGE_IMAGE_QUALITY);
+        const fallbackRec = normalizeReceiptRecord({
+          id: generateId(),
+          date: getTodayISO(),
+          amount: 0,
+          store: "（AI読取失敗・タップして再読取）",
+          expenseScope: "UNCLASSIFIED",
+          memo: err?.message ? String(err.message).slice(0, 40) : "通信エラー",
+          imageDataUrl: storageImg,
+          createdAt: Date.now(),
+          updatedAt: Date.now()
+        });
+        await saveReceiptToDB(fallbackRec);
+        receipts.unshift(fallbackRec);
+        refreshAllViews();
+        showToast("1枚のAI読取に失敗したため「未仕分け」に写真保存しました", "warn");
+      }
+    }
+
     async function handleSelectedPhotoFile(file, keepEditorOpen = false) {
       if (!file) return;
       try {
@@ -2395,21 +2760,42 @@
 
       // 撮影・手動追加
       let keepEditorOnPhoto = false;
-      el.btnScanMain.addEventListener("click", () => {
+      const triggerMainScan = () => {
         keepEditorOnPhoto = false;
         el.inputPhoto.value = "";
+        if (bgScanModeEnabled) {
+          el.inputPhoto.setAttribute("multiple", "");
+        } else {
+          el.inputPhoto.removeAttribute("multiple");
+        }
         el.inputPhoto.click();
+      };
+
+      el.btnScanMain.addEventListener("click", triggerMainScan);
+      el.btnBgQueueNext.addEventListener("click", triggerMainScan);
+
+      el.btnToggleBgScan.addEventListener("click", () => {
+        bgScanModeEnabled = !bgScanModeEnabled;
+        localStorage.setItem(BG_SCAN_MODE_STORAGE_KEY, bgScanModeEnabled ? "1" : "0");
+        updateBgScanModeUi();
+        showToast(bgScanModeEnabled ? "連続スキャン（裏側AI処理）をONにしました" : "1枚ずつ確認モードに切り替えました");
       });
 
       el.btnChangePhoto.addEventListener("click", () => {
         keepEditorOnPhoto = true;
         el.inputPhoto.value = "";
+        el.inputPhoto.removeAttribute("multiple");
         el.inputPhoto.click();
       });
 
       el.inputPhoto.addEventListener("change", (e) => {
-        const file = e.target.files && e.target.files[0];
-        if (file) handleSelectedPhotoFile(file, keepEditorOnPhoto);
+        const files = e.target.files;
+        if (!files || files.length === 0) return;
+        if (!keepEditorOnPhoto && bgScanModeEnabled) {
+          enqueueBackgroundScanFiles(files);
+        } else {
+          handleSelectedPhotoFile(files[0], keepEditorOnPhoto);
+        }
       });
 
       el.btnManualAdd.addEventListener("click", () => openEditorModal());
@@ -2697,12 +3083,20 @@
         apiKey = el.fieldGeminiApikey.value.trim();
         if (apiKey) {
           localStorage.setItem(API_KEY_STORAGE_KEY, apiKey);
+          cachedFastModel = "";
+          localStorage.removeItem(CACHED_MODEL_STORAGE_KEY);
+          discoverFastestModelInBackground();
           showToast("Gemini APIキーを保存しました");
         } else {
           localStorage.removeItem(API_KEY_STORAGE_KEY);
           showToast("APIキーを解除しました");
         }
         updateApiKeyUi();
+      });
+
+      el.btnResetLearned.addEventListener("click", () => {
+        rebuildLearnedRulesFromReceipts();
+        showToast("現在のレシート履歴から店舗辞書を再学習しました！");
       });
 
       el.btnOptimizeExistingImages.addEventListener("click", optimizeExistingImages);
@@ -2733,10 +3127,15 @@
     async function initApp() {
       populateCategorySelects();
       apiKey = (localStorage.getItem(API_KEY_STORAGE_KEY) || "").trim();
+      cachedFastModel = (localStorage.getItem(CACHED_MODEL_STORAGE_KEY) || "").trim();
       const savedDock = localStorage.getItem(DOCK_OFFSET_STORAGE_KEY);
       dockOffsetEnabled = savedDock === null ? true : savedDock === "1";
+      const savedBgScan = localStorage.getItem(BG_SCAN_MODE_STORAGE_KEY);
+      bgScanModeEnabled = savedBgScan === null ? true : savedBgScan === "1";
 
+      loadLearnedRules();
       applyDockOffsetUi();
+      updateBgScanModeUi();
       updateApiKeyUi();
       bindEvents();
 
@@ -2747,6 +3146,16 @@
       if (recovered > 0) {
         showToast(`以前のレシート ${recovered}件 を自動復旧しました！`);
       }
+
+      // 既存のレシート履歴があり、辞書がまだ空なら自動で初回学習を実行
+      if (receipts.length > 0 && Object.keys(learnedRules.byStore).length === 0) {
+        rebuildLearnedRulesFromReceipts();
+      } else {
+        updateLearnedStatsUi();
+      }
+
+      // 裏側で最速モデルを1回だけ自動検出してキャッシュ
+      discoverFastestModelInBackground();
 
       updateApiKeyUi();
       updateDraftBanner();
