@@ -162,13 +162,13 @@
             ON（待ち時間0）
           </button>
         </div>
-
-        <!-- 仕事 / 個人 / 未仕分け フィルター -->
-        <div id="expense-scope-tabs" class="grid grid-cols-4 gap-1 p-1 rounded-xl bg-forest-50/70 border border-forest-100">
-          <button type="button" data-scope="ALL" class="scope-tab min-h-[34px] rounded-lg text-xs font-extrabold bg-forest-800 text-white shadow-2xs transition">全表示</button>
-          <button type="button" data-scope="BUSINESS" class="scope-tab min-h-[34px] rounded-lg text-xs font-bold text-forest-900 hover:bg-white/60 transition">💼 仕事</button>
-          <button type="button" data-scope="UNCLASSIFIED" class="scope-tab min-h-[34px] rounded-lg text-xs font-bold text-amber-800 hover:bg-white/60 transition">⏳ 未仕分け</button>
-          <button type="button" data-scope="PERSONAL" class="scope-tab min-h-[34px] rounded-lg text-xs font-bold text-slate-600 hover:bg-white/60 transition">🏠 個人</button>
+        <!-- 仕事 / 個人 / 未仕分け / エラー フィルター -->
+        <div id="expense-scope-tabs" class="grid grid-cols-5 gap-1 p-1 rounded-xl bg-forest-50/70 border border-forest-100">
+          <button type="button" data-scope="ALL" class="scope-tab min-h-[34px] rounded-lg text-[11px] font-extrabold bg-forest-800 text-white shadow-2xs transition">全表示</button>
+          <button type="button" data-scope="BUSINESS" class="scope-tab min-h-[34px] rounded-lg text-[11px] font-bold text-forest-900 hover:bg-white/60 transition">💼仕事</button>
+          <button type="button" data-scope="UNCLASSIFIED" class="scope-tab min-h-[34px] rounded-lg text-[11px] font-bold text-amber-800 hover:bg-white/60 transition">⏳未仕分</button>
+          <button type="button" data-scope="PERSONAL" class="scope-tab min-h-[34px] rounded-lg text-[11px] font-bold text-slate-600 hover:bg-white/60 transition">🏠個人</button>
+          <button type="button" data-scope="ERROR" class="scope-tab min-h-[34px] rounded-lg text-[11px] font-bold text-rose-700 hover:bg-rose-50 transition flex items-center justify-center gap-0.5"><span>⚠️エラー</span><span id="error-tab-count" class="hidden px-1.5 py-0.2 rounded-full bg-rose-600 text-white text-[10px] font-extrabold">0</span></button>
         </div>
 
         <div id="payment-filter-tabs" class="grid grid-cols-4 gap-1 p-1 rounded-xl bg-canvas">
@@ -806,6 +806,7 @@
       editorLearnedBadge: document.getElementById("editor-learned-badge"),
       settingsLearnedInfo: document.getElementById("settings-learned-info"),
       btnResetLearned: document.getElementById("btn-reset-learned"),
+      errorTabCount: document.getElementById("error-tab-count"),
 
       monthPills: document.getElementById("month-pills"),
       draftBanner: document.getElementById("draft-banner"),
@@ -1073,8 +1074,14 @@
       });
     }
 
+    function isReceiptScanError(r) {
+      if (!r) return false;
+      return Boolean(r.isScanError) || String(r.store || "").includes("AI読取失敗");
+    }
+
     function normalizeReceiptRecord(raw) {
       if (!raw || typeof raw !== "object") return null;
+      const isErr = Boolean(raw.isScanError) || String(raw.store || "").includes("AI読取失敗");
       const scope = ["BUSINESS", "UNCLASSIFIED", "PERSONAL"].includes(raw.expenseScope)
         ? raw.expenseScope
         : "BUSINESS";
@@ -1083,7 +1090,7 @@
         : "CASH_QR";
       return {
         id: String(raw.id || generateId()),
-        date: normalizeDateString(raw.date),
+        date: isErr ? "" : normalizeDateString(raw.date),
         amount: Math.max(0, Math.round(Number(raw.amount) || 0)),
         store: String(raw.store || "").trim(),
         paymentGroup: group,
@@ -1094,6 +1101,7 @@
         memo: String(raw.memo || "").trim(),
         tripTag: String(raw.tripTag || "").trim(),
         expenseScope: scope,
+        isScanError: isErr,
         imageDataUrl: typeof raw.imageDataUrl === "string" ? raw.imageDataUrl : "",
         createdAt: Number(raw.createdAt) || Date.now(),
         updatedAt: Number(raw.updatedAt) || Date.now()
@@ -1732,7 +1740,23 @@
 
     function getFilteredReceipts({ ignoreScope = false, ignorePayment = false } = {}) {
       const q = searchQuery.trim().toLowerCase();
+
+      // 「⚠️エラー」タブ選択時は、月・区分・タグに関係なく読取エラー分だけをすべて表示
+      if (!ignoreScope && selectedExpenseScope === "ERROR") {
+        return getSortedReceipts().filter((r) => {
+          if (!isReceiptScanError(r)) return false;
+          if (q) {
+            const hay = [r.store, r.memo, r.tripTag, r.invoiceNumber, r.category, r.paymentMethod]
+              .join(" ")
+              .toLowerCase();
+            if (!hay.includes(q)) return false;
+          }
+          return true;
+        });
+      }
+
       return getSortedReceipts().filter((r) => {
+        if (isReceiptScanError(r)) return false;
         if (selectedMonth !== "ALL" && !r.date.startsWith(selectedMonth)) return false;
         if (!ignoreScope && selectedExpenseScope !== "ALL" && r.expenseScope !== selectedExpenseScope) return false;
         if (!ignorePayment && selectedPaymentFilter !== "ALL" && r.paymentGroup !== selectedPaymentFilter) return false;
@@ -1753,7 +1777,7 @@
       const targetAmt = Math.round(Number(amount) || 0);
       if (!date || targetAmt <= 0) return [];
       return receipts.filter(
-        (r) => r.id !== excludeId && r.date === date && Math.round(Number(r.amount) || 0) === targetAmt
+        (r) => !isReceiptScanError(r) && r.id !== excludeId && r.date === date && Math.round(Number(r.amount) || 0) === targetAmt
       );
     }
 
@@ -1761,7 +1785,17 @@
     // 9. UIレンダリング（月別・タグ・サマリー・一覧・集計）
     // =========================================================================
     function renderMonthPills() {
-      const months = Array.from(new Set(receipts.map((r) => r.date.slice(0, 7)).filter(Boolean))).sort().reverse();
+      const months = Array.from(
+        new Set(
+          receipts
+            .filter((r) => !isReceiptScanError(r) && r.date)
+            .map((r) => r.date.slice(0, 7))
+            .filter(Boolean)
+        )
+      ).sort().reverse();
+      if (selectedMonth !== "ALL" && !months.includes(selectedMonth)) {
+        selectedMonth = "ALL";
+      }
       const items = [{ key: "ALL", label: "すべて" }, ...months.map((m) => ({ key: m, label: m.replace("-", "/") }))];
 
       el.monthPills.innerHTML = items
@@ -1816,6 +1850,7 @@
 
     function renderSummaryCard() {
       const periodItems = getSortedReceipts().filter((r) => {
+        if (isReceiptScanError(r)) return false;
         if (selectedMonth !== "ALL" && !r.date.startsWith(selectedMonth)) return false;
         if (selectedTripTag !== "ALL" && (r.tripTag || "") !== selectedTripTag) return false;
         return r.expenseScope !== "PERSONAL";
@@ -1875,6 +1910,16 @@
     }
 
     function renderReceiptList() {
+      const errorCount = receipts.filter((r) => isReceiptScanError(r)).length;
+      if (el.errorTabCount) {
+        if (errorCount > 0) {
+          el.errorTabCount.textContent = String(errorCount);
+          el.errorTabCount.classList.remove("hidden");
+        } else {
+          el.errorTabCount.classList.add("hidden");
+        }
+      }
+
       const items = getFilteredReceipts();
       el.autosaveCountBadge.textContent = `${receipts.length}件保存中`;
 
@@ -1892,7 +1937,10 @@
         el.cardsContainer.classList.remove("hidden");
         el.cardsContainer.innerHTML = items
           .map((r) => {
-            const scopeInfo = SCOPE_META[r.expenseScope] || SCOPE_META.BUSINESS;
+            const isErr = isReceiptScanError(r);
+            const scopeInfo = isErr
+              ? { label: "⚠️ 読取エラー", badgeClass: "bg-rose-50 text-rose-700 border-rose-200" }
+              : (SCOPE_META[r.expenseScope] || SCOPE_META.BUSINESS);
             const isPersonal = r.expenseScope === "PERSONAL";
             const groupBadge = r.paymentGroup === "CARD"
               ? "bg-indigo-50 text-indigo-800"
@@ -1906,13 +1954,15 @@
                 </button>`
               : `<div class="w-14 h-16 rounded-xl border border-dashed border-borderWarm bg-canvas/70 flex items-center justify-center text-[10px] font-bold text-slate-400 shrink-0">なし</div>`;
 
-            return `<article class="rounded-2xl bg-surface border border-borderWarm p-3.5 shadow-2xs flex items-center gap-3 ${isPersonal ? "opacity-65" : ""}">
+            const dateLabel = isErr ? "日付未取得（タップして再読取）" : r.date.replace(/-/g, "/");
+
+            return `<article class="rounded-2xl bg-surface border ${isErr ? "border-rose-300 bg-rose-50/30" : "border-borderWarm"} p-3.5 shadow-2xs flex items-center gap-3 ${isPersonal ? "opacity-65" : ""}">
               ${thumbHtml}
               <div class="flex-1 min-w-0 space-y-1.5 cursor-pointer btn-edit-receipt" data-id="${escapeHtml(r.id)}">
                 <div class="flex items-center justify-between gap-2">
-                  <span class="text-[11px] font-bold text-slate-500">${escapeHtml(r.date.replace(/-/g, "/"))}</span>
+                  <span class="text-[11px] font-bold ${isErr ? "text-rose-600" : "text-slate-500"}">${escapeHtml(dateLabel)}</span>
                   <button type="button" data-scope-id="${escapeHtml(r.id)}"
-                    class="btn-cycle-scope px-2 py-0.5 rounded-full border text-[10px] font-extrabold ${scopeInfo.badgeClass}">
+                    class="${isErr ? "" : "btn-cycle-scope "}px-2 py-0.5 rounded-full border text-[10px] font-extrabold ${scopeInfo.badgeClass}">
                     ${escapeHtml(scopeInfo.label)}
                   </button>
                 </div>
@@ -1937,7 +1987,10 @@
         el.tableContainer.classList.remove("hidden");
         el.tableBody.innerHTML = items
           .map((r) => {
-            const scopeInfo = SCOPE_META[r.expenseScope] || SCOPE_META.BUSINESS;
+            const isErr = isReceiptScanError(r);
+            const scopeInfo = isErr
+              ? { label: "⚠️ 読取エラー", badgeClass: "bg-rose-50 text-rose-700 border-rose-200" }
+              : (SCOPE_META[r.expenseScope] || SCOPE_META.BUSINESS);
             const thumb = r.imageDataUrl
               ? `<button type="button" data-zoom-id="${escapeHtml(r.id)}" class="btn-card-zoom w-9 h-11 rounded-lg overflow-hidden border border-borderWarm block">
                   <img src="${escapeHtml(r.imageDataUrl)}" alt="画像" class="w-full h-full object-cover" />
@@ -1946,12 +1999,12 @@
 
             return `<tr class="hover:bg-canvas/50 transition">
               <td class="py-2.5 pl-4 pr-2">
-                <button type="button" data-scope-id="${escapeHtml(r.id)}" class="btn-cycle-scope px-2 py-0.5 rounded-full border text-[10px] font-extrabold ${scopeInfo.badgeClass}">
+                <button type="button" data-scope-id="${escapeHtml(r.id)}" class="${isErr ? "" : "btn-cycle-scope "}px-2 py-0.5 rounded-full border text-[10px] font-extrabold ${scopeInfo.badgeClass}">
                   ${escapeHtml(scopeInfo.label)}
                 </button>
               </td>
               <td class="py-2.5 px-2">${thumb}</td>
-              <td class="py-2.5 px-3 text-xs font-semibold text-slate-700 whitespace-nowrap">${escapeHtml(r.date)}</td>
+              <td class="py-2.5 px-3 text-xs font-semibold ${isErr ? "text-rose-600" : "text-slate-700"} whitespace-nowrap">${escapeHtml(isErr ? "未取得" : r.date)}</td>
               <td class="py-2.5 px-3">
                 <p class="text-xs font-extrabold text-slate-900">${escapeHtml(r.store || "（店名未入力）")}</p>
                 ${r.memo ? `<p class="text-[11px] text-slate-500">${escapeHtml(r.memo)}</p>` : ""}
@@ -1994,6 +2047,7 @@
 
     function renderAnalytics() {
       const items = getSortedReceipts().filter((r) => {
+        if (isReceiptScanError(r)) return false;
         if (selectedMonth !== "ALL" && !r.date.startsWith(selectedMonth)) return false;
         return r.expenseScope !== "PERSONAL";
       });
@@ -2162,9 +2216,9 @@
       el.fieldId.value = isEdit ? initial.id : "";
       el.fieldDate.value = initial?.date ? normalizeDateString(initial.date) : getTodayISO();
       el.fieldAmount.value = initial?.amount ? String(initial.amount) : "";
-      el.fieldStore.value = initial?.store || "";
+      el.fieldStore.value = (initial?.store && !initial.store.includes("AI読取失敗")) ? initial.store : "";
       updatePaymentGroupButtons(initial?.paymentGroup || "CASH_QR");
-      updateEditorScopeButtons(initial?.expenseScope || "BUSINESS");
+      updateEditorScopeButtons(isReceiptScanError(initial) ? "BUSINESS" : (initial?.expenseScope || "BUSINESS"));
       el.fieldCategory.value = CATEGORIES.includes(initial?.category) ? initial.category : "消耗品費";
       el.fieldPaymentMethod.value = initial?.paymentMethod || "現金";
       el.fieldTaxRate.value = initial?.taxRate || "10%";
@@ -2277,6 +2331,7 @@
         : "";
       const finalRecord = normalizeReceiptRecord({
         ...recordData,
+        isScanError: false,
         imageDataUrl: storageImg,
         updatedAt: Date.now()
       });
@@ -2475,7 +2530,8 @@
             normalizeReceiptRecord({
               ...item,
               id: "rcpt_" + (Date.now() + idx) + "_" + Math.random().toString(36).slice(2, 7),
-              expenseScope: isDup ? "UNCLASSIFIED" : (item._learnedApplied ? item.expenseScope : "UNCLASSIFIED"),
+              expenseScope: isDup ? "UNCLASSIFIED" : (item._learnedApplied ? item.expenseScope : "BUSINESS"),
+              isScanError: false,
               memo,
               imageDataUrl: storageImg,
               createdAt: Date.now() + idx,
@@ -2490,19 +2546,20 @@
 
         if (newRecords.length === 1) {
           const r = newRecords[0];
-          const suffix = dupCount > 0 ? "（⚠️重複候補）" : learnedCount > 0 ? "（🧠学習自動仕分け）" : "（⏳未仕分けに追加）";
+          const suffix = dupCount > 0 ? "（⚠️重複候補・未仕分け）" : learnedCount > 0 ? "（🧠学習ルール適用）" : "（💼仕事に登録）";
           showToast(`✅ ${r.store || "レシート"} ${formatYen(r.amount)} ${suffix}`);
         } else {
-          showToast(`✅ ${newRecords.length}枚のレシートを裏側で自動登録しました！`);
+          showToast(`✅ ${newRecords.length}枚のレシートを裏側で仕事に登録しました！`);
         }
       } catch (err) {
         const storageImg = await compressDataUrl(job.imageDataUrl, STORAGE_IMAGE_MAX_DIM, STORAGE_IMAGE_QUALITY);
         const fallbackRec = normalizeReceiptRecord({
           id: generateId(),
-          date: getTodayISO(),
+          date: "",
           amount: 0,
           store: "（AI読取失敗・タップして再読取）",
           expenseScope: "UNCLASSIFIED",
+          isScanError: true,
           memo: err?.message ? String(err.message).slice(0, 60) : "通信エラー",
           imageDataUrl: storageImg,
           createdAt: Date.now(),
@@ -2511,7 +2568,7 @@
         await saveReceiptToDB(fallbackRec);
         receipts.unshift(fallbackRec);
         refreshAllViews();
-        showToast("1枚のAI読取に失敗したため「未仕分け」に写真保存しました", "warn");
+        showToast("⚠️ 1枚の読取に失敗したため「⚠️エラー」タブに保存しました", "warn");
       }
     }
 
@@ -2578,6 +2635,7 @@
     // =========================================================================
     function getExportTargetReceipts() {
       return getSortedReceipts().filter((r) => {
+        if (isReceiptScanError(r)) return false;
         if (r.expenseScope === "PERSONAL") return false;
         if (selectedMonth !== "ALL" && !r.date.startsWith(selectedMonth)) return false;
         if (selectedTripTag !== "ALL" && (r.tripTag || "") !== selectedTripTag) return false;
@@ -2853,9 +2911,16 @@
           selectedExpenseScope = btn.dataset.scope;
           document.querySelectorAll(".scope-tab").forEach((b) => {
             const active = b.dataset.scope === selectedExpenseScope;
-            b.className = active
-              ? "scope-tab min-h-[34px] rounded-lg text-xs font-extrabold bg-forest-800 text-white shadow-2xs transition"
-              : "scope-tab min-h-[34px] rounded-lg text-xs font-bold text-slate-700 hover:bg-white/60 transition";
+            const isErrBtn = b.dataset.scope === "ERROR";
+            if (active) {
+              b.className = isErrBtn
+                ? "scope-tab min-h-[34px] rounded-lg text-[11px] font-extrabold bg-rose-600 text-white shadow-2xs transition flex items-center justify-center gap-0.5"
+                : "scope-tab min-h-[34px] rounded-lg text-[11px] font-extrabold bg-forest-800 text-white shadow-2xs transition";
+            } else {
+              b.className = isErrBtn
+                ? "scope-tab min-h-[34px] rounded-lg text-[11px] font-bold text-rose-700 hover:bg-rose-50 transition flex items-center justify-center gap-0.5"
+                : "scope-tab min-h-[34px] rounded-lg text-[11px] font-bold text-slate-700 hover:bg-white/60 transition";
+            }
           });
           renderReceiptList();
         });
@@ -3177,6 +3242,10 @@
       populateCategorySelects();
       apiKey = (localStorage.getItem(API_KEY_STORAGE_KEY) || "").trim();
       cachedFastModel = (localStorage.getItem(CACHED_MODEL_STORAGE_KEY) || "").trim();
+      if (cachedFastModel && (cachedFastModel === "gemini-3-flash" || cachedFastModel.includes("2.5") || cachedFastModel.includes("2.0"))) {
+        cachedFastModel = "";
+        localStorage.removeItem(CACHED_MODEL_STORAGE_KEY);
+      }
       const savedDock = localStorage.getItem(DOCK_OFFSET_STORAGE_KEY);
       dockOffsetEnabled = savedDock === null ? true : savedDock === "1";
       const savedBgScan = localStorage.getItem(BG_SCAN_MODE_STORAGE_KEY);
