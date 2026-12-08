@@ -2112,6 +2112,26 @@
         renderReceiptList();
       });
 
+      // 検索・勘定科目フィルタ・表／カード表示切替
+      el.searchInput.addEventListener("input", (e) => {
+        state.searchQuery = e.target.value || "";
+        renderReceiptList();
+      });
+      el.categoryFilter.addEventListener("change", (e) => {
+        state.categoryFilter = e.target.value || "ALL";
+        renderReceiptList();
+      });
+      el.btnViewTable.addEventListener("click", () => {
+        state.manualViewOverride = true;
+        state.viewMode = "TABLE";
+        renderReceiptList();
+      });
+      el.btnViewCard.addEventListener("click", () => {
+        state.manualViewOverride = true;
+        state.viewMode = "CARD";
+        renderReceiptList();
+      });
+
       // カード・テーブル行クリックで編集モーダルを開く（仕分けバッジはワンタップ切替）
       const cycleExpenseScope = async (id) => {
         const item = state.receipts.find((r) => r.id === id);
@@ -2210,6 +2230,13 @@
         if (ACCOUNT_CATEGORIES.includes(preset.accountCategory)) {
           el.fieldCategory.value = preset.accountCategory;
         }
+        el.fieldTaxRate.value = preset.taxRate;
+        el.fieldMemo.value = preset.memo;
+        saveDraft();
+        showToast(`「${preset.storeName}」を入力しました`, "info");
+        el.fieldAmount.focus();
+      });
+
       el.expenseScopeSelector.addEventListener("click", (e) => {
         const btn = e.target.closest(".editor-scope-btn");
         if (!btn) return;
