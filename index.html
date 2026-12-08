@@ -773,7 +773,7 @@
     const API_KEY_STORAGE_KEY = "receipt_manager_gemini_api_key_v1";
     const DOCK_OFFSET_STORAGE_KEY = "receipt_manager_dock_offset_v1";
 
-    // 保存用写真の軽量化パラメータ（AI読み取りは1024pxで実行し、保存時に720pxへ軽量圧縮）
+    // 保存用写真の軽量化パラメータ（AI読み取りは1280px高精細で実行し、保存時に720pxへ軽量圧縮）
     const STORAGE_IMAGE_MAX_DIM = 720;
     const STORAGE_IMAGE_QUALITY = 0.56;
 
@@ -892,6 +892,7 @@
       viewMode: window.innerWidth >= 1024 ? "TABLE" : "CARD",
       manualViewOverride: false,
       editingImageDataUrl: "",
+      editingOcrImageDataUrl: "",
       exportScope: "ALL",
       pdfPerPage: 4,
       pendingSaveRecord: null,
@@ -1442,7 +1443,7 @@
     // =========================================================
     // 6. 高速画像圧縮（AI用高精細＋保存用軽量圧縮）＆Gemini API
     // =========================================================
-    function compressImageSource(srcUrl, maxDimension = 1024, quality = 0.72, revokeAfter = false) {
+    function compressImageSource(srcUrl, maxDimension = 1280, quality = 0.80, revokeAfter = false) {
       return new Promise((resolve, reject) => {
         const img = new Image();
         img.onerror = () => {
@@ -1475,7 +1476,7 @@
       });
     }
 
-    function compressImageFile(file, maxDimension = 1024, quality = 0.72) {
+    function compressImageFile(file, maxDimension = 1280, quality = 0.80) {
       const objectUrl = URL.createObjectURL(file);
       return compressImageSource(objectUrl, maxDimension, quality, true);
     }
@@ -1521,7 +1522,7 @@
       }
     }
 
-    async function fetchWithTimeout(url, options, timeoutMs = 35000) {
+    async function fetchWithTimeout(url, options, timeoutMs = 25000) {
       const controller = new AbortController();
       activeAbortController = controller;
       const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -1565,17 +1566,19 @@
         .filter(
           (name) =>
             /gemini/i.test(name) &&
-            !/embedding|aqa|imagen|veo|tts|audio|2\.5-flash-lite|2\.0-flash/i.test(name)
+            !/embedding|aqa|imagen|veo|tts|audio|2\.5-flash-lite|2\.0-flash|pro-vision/i.test(name)
         );
 
+      // GA安定＆thinkingBudget:0で2秒爆速応答できる gemini-2.5-flash（通常版）を最優先
       const scoreModel = (name) => {
         const lower = name.toLowerCase();
-        if (lower.includes("3.5-flash") && !lower.includes("lite")) return 120;
-        if (lower.includes("3.5-flash-lite")) return 115;
-        if (lower.includes("3-flash") && !lower.includes("lite")) return 110;
-        if (lower.includes("2.5-flash") && !lower.includes("lite") && !lower.includes("image")) return 100;
+        if (lower === "models/gemini-2.5-flash") return 130;
+        if (lower.includes("2.5-flash") && !lower.includes("lite") && !lower.includes("image") && !lower.includes("preview")) return 125;
+        if (lower.includes("3-flash") && !lower.includes("lite")) return 115;
+        if (lower.includes("3.5-flash") && !lower.includes("lite")) return 110;
+        if (lower.includes("3.5-flash-lite")) return 105;
+        if (lower.includes("2.5-flash")) return 95;
         if (lower.includes("flash")) return 80;
-        if (lower.includes("pro")) return 60;
         return 40;
       };
 
@@ -1594,34 +1597,21 @@
 
       const models = await resolveAvailableModels();
 
-      const prompt = `日本・海外のレシート/領収書/納付書画像から全件を抽出し、次のJSONのみ返してください（説明不要）。1枚でも複数枚並びでも全件をreceipts配列に入れてください。
-{
-  "receipts": [
-    {
-      "date": "YYYY-MM-DD（不明年は今年、読めない場合は${getTodayString()}）",
-      "storeName": "店名・支払先",
-      "amount": 日本円の税込合計整数（外貨は概算円換算整数）,
-      "isForeignCurrency": 外貨ならtrue、日本円ならfalse,
-      "originalCurrency": "JPY/USD/EUR/KRW等",
-      "originalAmount": "外貨時のみ元金額文字列、日本円は空文字",
-      "paymentGroup": "CARD / CASH_QR / TAX",
-      "paymentMethod": "クレジットカード/現金/PayPay/QR決済/電子マネー/銀行振込/口座振替/納付書・税金/その他",
-      "accountCategory": "${ACCOUNT_CATEGORIES.join("/")}",
-      "taxRate": "10%/8%/混在/非課税（外貨は必ず非課税）",
-      "invoiceNumber": "T+13桁があれば記載、なければ空文字",
-      "memo": "品目要約20文字以内"
-    }
-  ]
-}`;
+      const prompt = `領収書/レシート画像から正確に読み取りJSONのみ出力。複数枚並びも全件receipts配列へ。
+{"receipts":[{"date":"YYYY-MM-DD(不明年は今年,読めない場合${getTodayString()})","storeName":"店名・支払先","amount":税込合計整数(外貨は概算円整数),"isForeignCurrency":外貨ならtrue,"originalCurrency":"JPY/USD/EUR/KRW等","originalAmount":"外貨元金額(円なら空)","paymentGroup":"CARD/CASH_QR/TAX","paymentMethod":"クレジットカード/現金/PayPay/QR決済/電子マネー/銀行振込/口座振替/納付書・税金/その他","accountCategory":"${ACCOUNT_CATEGORIES.join("/")}","taxRate":"10%/8%/混在/非課税","invoiceNumber":"T+13桁または空","memo":"主な品目15字以内"}]}`;
 
-      // 爆速化のため thinkingBudget: 0 を優先指定し、未対応モデル(400)時は自動で通常設定へフォールバック
-      const buildPayload = (disableThinking) => {
+      // モデル世代に合わせた最短思考設定（2.5系はthinkingBudget:0、3系はthinkingLevel:"minimal"）
+      const buildPayload = (cleanModelPath, useMinimalThinking) => {
         const generationConfig = {
           responseMimeType: "application/json",
-          temperature: 0.1,
+          temperature: 0.0,
         };
-        if (disableThinking) {
-          generationConfig.thinkingConfig = { thinkingBudget: 0 };
+        if (useMinimalThinking) {
+          if (/gemini-3/i.test(cleanModelPath)) {
+            generationConfig.thinkingConfig = { thinkingLevel: "minimal" };
+          } else if (/gemini-2\.5/i.test(cleanModelPath)) {
+            generationConfig.thinkingConfig = { thinkingBudget: 0 };
+          }
         }
         return {
           contents: [
@@ -1660,25 +1650,24 @@
       };
 
       let lastError = null;
-      const candidates = models.slice(0, 5);
+      const candidates = models.slice(0, 4);
 
       for (const modelName of candidates) {
         const cleanModelPath = modelName.startsWith("models/") ? modelName : `models/${modelName}`;
         const endpoint = `https://generativelanguage.googleapis.com/v1beta/${cleanModelPath}:generateContent?key=${encodeURIComponent(apiKey)}`;
-        const supportsThinkingOff = /2\.5|3\./i.test(cleanModelPath);
+        const supportsThinkingCtrl = /gemini-(2\.5|3)/i.test(cleanModelPath);
+        const tryModes = supportsThinkingCtrl ? [true, false] : [false];
 
-        const tryModes = supportsThinkingOff ? [true, false] : [false];
-
-        for (const disableThinking of tryModes) {
+        for (const useMinimalThinking of tryModes) {
           try {
             const response = await fetchWithTimeout(
               endpoint,
               {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(buildPayload(disableThinking)),
+                body: JSON.stringify(buildPayload(cleanModelPath, useMinimalThinking)),
               },
-              35000
+              25000
             );
 
             if (response.ok) {
@@ -1695,8 +1684,7 @@
               // ignore
             }
 
-            // thinkingConfig未対応による400エラーなら即座に通常設定でリトライ
-            if (response.status === 400 && disableThinking) {
+            if (response.status === 400 && useMinimalThinking) {
               continue;
             }
             if (response.status === 404) {
@@ -1710,10 +1698,10 @@
             throw new Error(`AI読み取りエラー (${response.status}): ${serverMsg || "通信を確認してください"}`);
           } catch (err) {
             if (err.name === "AbortError") {
-              throw new Error("読み取りがタイムアウトしました（35秒）。枚数を2〜3枚に減らすか手動入力してください。");
+              throw new Error("読み取りがタイムアウトしました（25秒）。再試行するか手動入力してください。");
             }
             lastError = err;
-            if (!disableThinking) break;
+            if (!useMinimalThinking) break;
           }
         }
       }
@@ -2233,8 +2221,9 @@
       });
     }
 
-    function setEditorImage(dataUrl) {
+    function setEditorImage(dataUrl, ocrDataUrl = "") {
       state.editingImageDataUrl = dataUrl || "";
+      state.editingOcrImageDataUrl = ocrDataUrl || dataUrl || "";
       if (state.editingImageDataUrl) {
         el.editorImagePreview.src = state.editingImageDataUrl;
         el.editorImagePreview.classList.remove("hidden");
@@ -2393,7 +2382,6 @@
 
     async function checkAndRenderDraftBanner() {
       try {
-        // 古いlocalStorage下書きがあれば掃除
         try {
           localStorage.removeItem("receipt_manager_draft_v2");
         } catch {
@@ -2433,7 +2421,7 @@
       el.fieldMemo.value = initialData.memo || "";
       el.fieldTripTag.value = initialData.tripTag || "";
       renderTripTagSuggestions();
-      setEditorImage(initialData.imageDataUrl || "");
+      setEditorImage(initialData.imageDataUrl || "", initialData.ocrImageUrl || initialData.imageDataUrl || "");
       setAiErrorBox(initialData.aiErrorMessage || "");
 
       el.deleteConfirmBox.classList.add("hidden");
@@ -2444,6 +2432,7 @@
 
     function closeEditorModal() {
       el.modalEditor.classList.add("hidden");
+      state.editingOcrImageDataUrl = "";
     }
 
     // 複数枚まとめ撮りモーダル制御
@@ -2604,10 +2593,10 @@
 
     async function handleCapturedImageFile(file, openNewModal = true) {
       if (!file) return;
-      setLoading(true, "AIが読み取り中...", "1枚は約2〜5秒、複数枚まとめ撮りは10〜20秒ほどかかります");
+      setLoading(true, "AIが高速読み取り中...", "約2〜4秒で完了します");
       try {
-        // 複数枚でも文字が読めて送信も軽い1080pxでOCR実行
-        const ocrImageUrl = await compressImageFile(file, 1080, 0.72);
+        // クッキリ文字が読める1280px・高画質でOCR実行
+        const ocrImageUrl = await compressImageFile(file, 1280, 0.80);
         // 保存用は容量を1/4に抑える720pxへ軽量圧縮
         const storageImageUrl = await compressImageSource(
           ocrImageUrl,
@@ -2646,12 +2635,13 @@
             {
               ...aiData,
               imageDataUrl: storageImageUrl,
+              ocrImageUrl,
               aiErrorMessage,
             },
             false
           );
         } else {
-          setEditorImage(storageImageUrl);
+          setEditorImage(storageImageUrl, ocrImageUrl);
           setAiErrorBox(aiErrorMessage);
           if (aiData.date) el.fieldDate.value = aiData.date;
           if (aiData.amount !== undefined && aiData.amount !== "") el.fieldAmount.value = aiData.amount;
@@ -3210,10 +3200,11 @@
       });
 
       el.btnRescanAi.addEventListener("click", async () => {
-        if (!state.editingImageDataUrl) return;
-        setLoading(true, "AIで爆速再読み取り中...", "約2〜3秒で完了します");
+        const ocrTargetUrl = state.editingOcrImageDataUrl || state.editingImageDataUrl;
+        if (!ocrTargetUrl) return;
+        setLoading(true, "AIで爆速再読み取り中...", "約2〜4秒で完了します");
         try {
-          const aiItems = await analyzeReceiptWithAI(state.editingImageDataUrl);
+          const aiItems = await analyzeReceiptWithAI(ocrTargetUrl);
           const aiData = aiItems[0] || {};
           setAiErrorBox("");
           if (aiData.date) el.fieldDate.value = aiData.date;
