@@ -717,7 +717,7 @@
     const API_KEY_STORAGE_KEY = "receipt_manager_gemini_apikey_v1";
     const DOCK_OFFSET_STORAGE_KEY = "receipt_manager_dock_offset_v1";
     const LEARNED_RULES_STORAGE_KEY = "receipt_manager_learned_rules_v1";
-    const CACHED_MODEL_STORAGE_KEY = "receipt_manager_cached_model_v1";
+    const CACHED_MODEL_STORAGE_KEY = "receipt_manager_cached_model_v2";
     const BG_SCAN_MODE_STORAGE_KEY = "receipt_manager_bg_scan_mode_v1";
 
     // 768px以下ならGeminiの画像処理が単一タイル（258トークン）で完結し、4タイル分割より大幅に高速化
@@ -775,14 +775,15 @@
     let dockOffsetEnabled = true;
     let bgScanModeEnabled = true;
     let cachedFastModel = "";
+    let discoveredFlashModels = [];
     let learnedRules = { byInvoice: {}, byStore: {} };
 
-    // バックグラウンド連続スキャンキュー状態
+    // バックグラウンド連続スキャンキュー状態（無料枠429回避のため1枚ずつ順次裏処理）
     let bgScanQueue = [];
     let bgScanActiveCount = 0;
     let bgScanSessionTotal = 0;
     let bgScanSessionDone = 0;
-    const BG_SCAN_CONCURRENCY = 2;
+    const BG_SCAN_CONCURRENCY = 1;
 
     let currentEditorOcrImage = "";
     let currentEditorStorageImage = "";
@@ -972,6 +973,10 @@
       return "rcpt_" + Date.now() + "_" + Math.random().toString(36).slice(2, 8);
     }
 
+    function sleep(ms) {
+      return new Promise((resolve) => setTimeout(resolve, ms));
+    }
+
     function showToast(message, type = "success") {
       const node = document.createElement("div");
       const bg = type === "error"
@@ -1100,7 +1105,6 @@
       const existingIds = new Set(receipts.map((r) => r.id));
       const candidates = [];
 
-      // 1) localStorage内の旧データ・APIキー探索
       try {
         for (let i = 0; i < localStorage.length; i++) {
           const k = localStorage.key(i);
@@ -1141,7 +1145,6 @@
         // ignore
       }
 
-      // 2) IndexedDB内の他の旧DBを全探索
       if (typeof indexedDB.databases === "function") {
         try {
           const dbs = await indexedDB.databases();
@@ -1284,7 +1287,6 @@
       if (learnedRules.byStore[storeKey]) {
         return learnedRules.byStore[storeKey];
       }
-      // 部分一致（例: 「セブンイレブン新宿店」→「セブンイレブン」）
       for (const [k, rule] of Object.entries(learnedRules.byStore)) {
         if (k.length >= 3 && (storeKey.includes(k) || k.includes(storeKey))) {
           return rule;
@@ -1379,24 +1381,12 @@
     }
 
     // =========================================================================
-    // 7. Gemini AI 高速レシート読み取り（最速モデル直行キャッシュ・単一タイル）
+    // 7. Gemini AI 高速レシート読み取り（実在モデル自動検出＋429リトライ）
     // =========================================================================
     const FALLBACK_GEMINI_MODELS = [
       "gemini-3.5-flash-lite",
-      "gemini-2.5-flash-lite",
-      "gemini-3.5-flash",
-      "gemini-2.5-flash",
-      "gemini-3-flash"
+      "gemini-3.5-flash"
     ];
-
-    function getOrderedGeminiModels() {
-      const list = [];
-      if (cachedFastModel) list.push(cachedFastModel);
-      for (const m of FALLBACK_GEMINI_MODELS) {
-        if (!list.includes(m)) list.push(m);
-      }
-      return list;
-    }
 
     function setCachedFastModel(modelName) {
       if (!modelName || cachedFastModel === modelName) return;
@@ -1409,38 +1399,61 @@
       updateLearnedStatsUi();
     }
 
-    // 起動時に裏側で1回だけ利用可能な最速モデルを自動検出し、404リトライのロスをゼロにする
-    async function discoverFastestModelInBackground() {
-      if (!apiKey || cachedFastModel) return;
+    function scoreFlashModel(name) {
+      const n = name.toLowerCase();
+      if (!n.includes("gemini") || !n.includes("flash")) return -1;
+      if (n.includes("tts") || n.includes("audio") || n.includes("image") || n.includes("live") || n.includes("thinking") || n.includes("2.0") || n.includes("1.5")) {
+        return -1;
+      }
+      let score = 0;
+      if (n.includes("3.5")) score += 400;
+      else if (n.includes("3.1")) score += 350;
+      else if (n.includes("3.")) score += 300;
+      else if (n.includes("3-")) score += 280;
+      else if (n.includes("2.5")) score += 100;
+
+      if (n.includes("lite")) score += 80;
+      if (!n.includes("preview") && !n.includes("exp")) score += 20;
+      return score;
+    }
+
+    async function fetchAvailableFlashModels(force = false) {
+      if (!apiKey) return [];
+      if (!force && discoveredFlashModels.length > 0) return discoveredFlashModels;
       try {
         const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`);
-        if (!res.ok) return;
+        if (!res.ok) return [];
         const data = await res.json();
-        const available = (data.models || [])
+        const ranked = (data.models || [])
           .filter((m) => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes("generateContent"))
-          .map((m) => String(m.name || "").replace(/^models\//, ""));
+          .map((m) => String(m.name || "").replace(/^models\//, ""))
+          .map((name) => ({ name, score: scoreFlashModel(name) }))
+          .filter((x) => x.score > 0)
+          .sort((a, b) => b.score - a.score)
+          .map((x) => x.name);
 
-        if (available.length === 0) return;
-
-        // 優先順：最新の flash-lite → flash
-        const priorityPatterns = [
-          /^gemini-3\.5-flash-lite/,
-          /^gemini-3.*flash-lite/,
-          /^gemini-2\.5-flash-lite/,
-          /^gemini-3\.5-flash(?!-lite)/,
-          /^gemini-3.*flash(?!-lite)/,
-          /^gemini-2\.5-flash(?!-lite)/
-        ];
-        for (const pat of priorityPatterns) {
-          const hit = available.find((name) => pat.test(name) && !name.includes("thinking") && !name.includes("tts") && !name.includes("image"));
-          if (hit) {
-            setCachedFastModel(hit);
-            return;
+        if (ranked.length > 0) {
+          discoveredFlashModels = ranked;
+          if (!cachedFastModel || force) {
+            setCachedFastModel(ranked[0]);
           }
         }
+        return discoveredFlashModels;
       } catch {
-        // サイレント失敗でOK（フォールバックが動く）
+        return [];
       }
+    }
+
+    function getOrderedGeminiModels() {
+      const list = [];
+      if (cachedFastModel) list.push(cachedFastModel);
+      for (const m of discoveredFlashModels) {
+        if (!list.includes(m)) list.push(m);
+      }
+      for (const m of FALLBACK_GEMINI_MODELS) {
+        if (!list.includes(m)) list.push(m);
+      }
+      return list;
     }
 
     const OCR_RESPONSE_SCHEMA = {
@@ -1564,7 +1577,7 @@
         const timeoutCtrl = new AbortController();
         const onParentAbort = () => timeoutCtrl.abort("USER_ABORT");
         if (signal) signal.addEventListener("abort", onParentAbort, { once: true });
-        const timer = setTimeout(() => timeoutCtrl.abort("TIMEOUT"), 18000);
+        const timer = setTimeout(() => timeoutCtrl.abort("TIMEOUT"), 25000);
 
         try {
           const res = await fetch(url, {
@@ -1626,8 +1639,15 @@
       if (!base64Data) throw new Error("画像データが不正です");
 
       const controller = silent ? new AbortController() : (activeAbortController = new AbortController());
-      const models = getOrderedGeminiModels();
-      let lastError = null;
+
+      // キャッシュが空なら先に実在モデルを取得
+      if (!cachedFastModel && discoveredFlashModels.length === 0) {
+        await fetchAvailableFlashModels(false);
+      }
+
+      let models = getOrderedGeminiModels();
+      let primaryError = null;
+      let refreshedModelsOnce = false;
 
       for (let i = 0; i < models.length; i++) {
         const modelName = models[i];
@@ -1638,38 +1658,66 @@
             `最速直行モードで解析中（${modelName}）`
           );
         }
-        try {
-          const results = await callGeminiVisionSingleModel(
-            modelName,
-            base64Data,
-            controller.signal
-          );
-          // 成功したモデルをキャッシュして次回から一発直行！
-          setCachedFastModel(modelName);
-          if (!silent) activeAbortController = null;
-          return results.map(applyLearnedRuleToOcrItem);
-        } catch (err) {
-          if (err.message === "USER_ABORT") {
+
+        // 429（一時的な混み合い）の場合は2.5秒待って同じモデルで1回だけリトライ
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            const results = await callGeminiVisionSingleModel(
+              modelName,
+              base64Data,
+              controller.signal
+            );
+            setCachedFastModel(modelName);
             if (!silent) activeAbortController = null;
-            throw err;
-          }
-          lastError = err;
-          // キャッシュモデルが404等で無効化されていたらクリア
-          if (modelName === cachedFastModel && (err.status === 404 || err.status === 400)) {
-            cachedFastModel = "";
-            localStorage.removeItem(CACHED_MODEL_STORAGE_KEY);
-          }
-          if (err.status === 401 || err.status === 403) {
+            return results.map(applyLearnedRuleToOcrItem);
+          } catch (err) {
+            if (err.message === "USER_ABORT") {
+              if (!silent) activeAbortController = null;
+              throw err;
+            }
+
+            if (err.status === 429 && attempt === 0) {
+              if (!silent) {
+                setLoading(true, "AIが混み合っています...", "2秒後に自動で再接続します");
+              }
+              await sleep(2500);
+              continue;
+            }
+
+            if (!primaryError) primaryError = err;
+
+            // 404（モデル名変更等）なら最新の利用可能モデル一覧を取り直して差し替える
+            if (err.status === 404) {
+              if (modelName === cachedFastModel) {
+                cachedFastModel = "";
+                localStorage.removeItem(CACHED_MODEL_STORAGE_KEY);
+              }
+              if (!refreshedModelsOnce) {
+                refreshedModelsOnce = true;
+                const fresh = await fetchAvailableFlashModels(true);
+                for (const fm of fresh) {
+                  if (!models.includes(fm)) models.push(fm);
+                }
+              }
+            }
+
+            if (err.status === 401 || err.status === 403) {
+              if (!silent) activeAbortController = null;
+              throw new Error("APIキーが無効か権限がありません。右上の⚙設定でAPIキーを確認してください。");
+            }
             break;
           }
         }
       }
 
       if (!silent) activeAbortController = null;
-      if (lastError && lastError.message === "TIMEOUT") {
-        throw new Error("サーバー応答が混み合っています（タイムアウト）。再試行するか手動入力してください。");
+      if (primaryError && primaryError.status === 429) {
+        throw new Error("AIの利用制限（1分あたりの回数上限）に達しました。30秒ほど待ってから「AIで再読み取り」を押してください。");
       }
-      throw lastError || new Error("AI読み取りに失敗しました");
+      if (primaryError && primaryError.message === "TIMEOUT") {
+        throw new Error("サーバー応答が混み合っています（タイムアウト）。「AIで再読み取り」を押すか手動入力してください。");
+      }
+      throw primaryError || new Error("AI読み取りに失敗しました");
     }
 
     // =========================================================================
@@ -2448,7 +2496,6 @@
           showToast(`✅ ${newRecords.length}枚のレシートを裏側で自動登録しました！`);
         }
       } catch (err) {
-        // 失敗しても写真を失わないよう未仕分けレコードとして安全保存
         const storageImg = await compressDataUrl(job.imageDataUrl, STORAGE_IMAGE_MAX_DIM, STORAGE_IMAGE_QUALITY);
         const fallbackRec = normalizeReceiptRecord({
           id: generateId(),
@@ -2456,7 +2503,7 @@
           amount: 0,
           store: "（AI読取失敗・タップして再読取）",
           expenseScope: "UNCLASSIFIED",
-          memo: err?.message ? String(err.message).slice(0, 40) : "通信エラー",
+          memo: err?.message ? String(err.message).slice(0, 60) : "通信エラー",
           imageDataUrl: storageImg,
           createdAt: Date.now(),
           updatedAt: Date.now()
@@ -3075,6 +3122,7 @@
       el.btnAccount.addEventListener("click", () => {
         updateApiKeyUi();
         applyDockOffsetUi();
+        updateLearnedStatsUi();
         el.modalAccount.classList.remove("hidden");
       });
       el.btnAccountClose.addEventListener("click", () => el.modalAccount.classList.add("hidden"));
@@ -3084,8 +3132,9 @@
         if (apiKey) {
           localStorage.setItem(API_KEY_STORAGE_KEY, apiKey);
           cachedFastModel = "";
+          discoveredFlashModels = [];
           localStorage.removeItem(CACHED_MODEL_STORAGE_KEY);
-          discoverFastestModelInBackground();
+          fetchAvailableFlashModels(true);
           showToast("Gemini APIキーを保存しました");
         } else {
           localStorage.removeItem(API_KEY_STORAGE_KEY);
@@ -3147,15 +3196,13 @@
         showToast(`以前のレシート ${recovered}件 を自動復旧しました！`);
       }
 
-      // 既存のレシート履歴があり、辞書がまだ空なら自動で初回学習を実行
       if (receipts.length > 0 && Object.keys(learnedRules.byStore).length === 0) {
         rebuildLearnedRulesFromReceipts();
       } else {
         updateLearnedStatsUi();
       }
 
-      // 裏側で最速モデルを1回だけ自動検出してキャッシュ
-      discoverFastestModelInBackground();
+      fetchAvailableFlashModels(false);
 
       updateApiKeyUi();
       updateDraftBanner();
