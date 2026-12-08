@@ -1562,14 +1562,18 @@
       const usable = allModels
         .filter((m) => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes("generateContent"))
         .map((m) => m.name)
-        .filter((name) => /gemini/i.test(name) && !/embedding|aqa|imagen|veo|tts|audio/i.test(name));
+        .filter(
+          (name) =>
+            /gemini/i.test(name) &&
+            !/embedding|aqa|imagen|veo|tts|audio|2\.5-flash-lite|2\.0-flash/i.test(name)
+        );
 
       const scoreModel = (name) => {
         const lower = name.toLowerCase();
+        if (lower.includes("3.5-flash") && !lower.includes("lite")) return 120;
+        if (lower.includes("3.5-flash-lite")) return 115;
+        if (lower.includes("3-flash") && !lower.includes("lite")) return 110;
         if (lower.includes("2.5-flash") && !lower.includes("lite") && !lower.includes("image")) return 100;
-        if (lower.includes("3-flash")) return 95;
-        if (lower.includes("2.5-flash-lite")) return 90;
-        if (lower.includes("2.0-flash") && !lower.includes("lite")) return 85;
         if (lower.includes("flash")) return 80;
         if (lower.includes("pro")) return 60;
         return 40;
@@ -1656,12 +1660,12 @@
       };
 
       let lastError = null;
-      const candidates = models.slice(0, 3);
+      const candidates = models.slice(0, 5);
 
       for (const modelName of candidates) {
         const cleanModelPath = modelName.startsWith("models/") ? modelName : `models/${modelName}`;
         const endpoint = `https://generativelanguage.googleapis.com/v1beta/${cleanModelPath}:generateContent?key=${encodeURIComponent(apiKey)}`;
-        const supportsThinkingOff = /2\.5|3-/i.test(cleanModelPath);
+        const supportsThinkingOff = /2\.5|3\./i.test(cleanModelPath);
 
         const tryModes = supportsThinkingOff ? [true, false] : [false];
 
