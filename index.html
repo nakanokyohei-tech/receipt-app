@@ -150,7 +150,7 @@
           <button type="button" data-filter="TAX" class="filter-tab min-h-[38px] rounded-xl text-xs font-bold text-amber-700 hover:text-amber-900 transition">税金</button>
         </div>
 
-        <!-- タグ・出張名フィルター（タグ付きレシートがある時のみ自動表示） -->
+        <!-- タグ・出張名フィルター -->
         <div id="trip-tag-filter-wrap" class="hidden flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-0.5">
           <span class="text-[11px] font-bold text-slate-400 shrink-0 pr-0.5">出張・タグ:</span>
           <div id="trip-tag-pills" class="flex items-center gap-1.5"></div>
@@ -303,7 +303,7 @@
                   AIで再読み取り
                 </button>
               </div>
-              <p id="ai-scan-hint" class="text-[11px] text-slate-500">軽量AI読み取り後、保存用は自動でさらに軽量圧縮されます</p>
+              <p id="ai-scan-hint" class="text-[11px] text-slate-500">単一タイル高速圧縮（768px）で読み取り＆保存します</p>
             </div>
           </div>
           <p id="ai-error-detail" class="hidden rounded-xl bg-rose-50 border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-700 break-words"></p>
@@ -648,7 +648,7 @@
       <div class="w-10 h-10 mx-auto rounded-full border-4 border-forest-100 border-t-forest-800 animate-spin"></div>
       <div class="space-y-1">
         <p id="loading-title" class="text-sm font-extrabold text-slate-900">AIがレシートを読み取り中...</p>
-        <p id="loading-subtitle" class="text-xs text-slate-500">軽量高速モードで解析しています</p>
+        <p id="loading-subtitle" class="text-xs text-slate-500">単一タイル高速モードで解析しています</p>
       </div>
       <button id="btn-cancel-loading" type="button"
         class="w-full min-h-[40px] rounded-xl bg-canvas hover:bg-borderWarm/70 text-xs font-bold text-slate-700 border border-borderWarm transition">
@@ -675,10 +675,11 @@
     const API_KEY_STORAGE_KEY = "receipt_manager_gemini_apikey_v1";
     const DOCK_OFFSET_STORAGE_KEY = "receipt_manager_dock_offset_v1";
 
-    const OCR_IMAGE_MAX_DIM = 896;
-    const OCR_IMAGE_QUALITY = 0.68;
+    // 768px以下ならGeminiの画像処理が単一タイル（258トークン）で完結し、4タイル分割より大幅に高速化
+    const OCR_IMAGE_MAX_DIM = 768;
+    const OCR_IMAGE_QUALITY = 0.62;
     const STORAGE_IMAGE_MAX_DIM = 720;
-    const STORAGE_IMAGE_QUALITY = 0.62;
+    const STORAGE_IMAGE_QUALITY = 0.60;
 
     const CATEGORIES = [
       "消耗品費",
@@ -686,261 +687,192 @@
       "会議費",
       "接待交際費",
       "通信費",
-      "新聞図書費",
       "水道光熱費",
       "地代家賃",
-      "外注工賃",
+      "新聞図書費",
+      "車両費",
+      "修繕費",
       "広告宣伝費",
       "支払手数料",
       "租税公課",
-      "車両費",
+      "外注工賃",
+      "福利厚生費",
       "雑費"
     ];
 
-    const QUICK_PRESETS = {
-      train: {
-        store: "電車・バス利用",
-        amount: "",
-        paymentGroup: "CASH_QR",
-        paymentMethod: "電子マネー",
-        category: "旅費交通費",
-        taxRate: "10%",
-        memo: "移動交通費（ICカード・券売機）",
-        expenseScope: "BUSINESS"
-      },
-      vending: {
-        store: "自動販売機",
-        amount: "",
-        paymentGroup: "CASH_QR",
-        paymentMethod: "現金",
-        category: "会議費",
-        taxRate: "8%",
-        memo: "打ち合わせ用飲料",
-        expenseScope: "BUSINESS"
-      },
-      parking: {
-        store: "コインパーキング",
-        amount: "",
-        paymentGroup: "CASH_QR",
-        paymentMethod: "現金",
-        category: "旅費交通費",
-        taxRate: "10%",
-        memo: "駐車場代",
-        expenseScope: "BUSINESS"
-      },
-      split: {
-        store: "飲食店（割り勘）",
-        amount: "",
-        paymentGroup: "CASH_QR",
-        paymentMethod: "現金",
-        category: "会議費",
-        taxRate: "10%",
-        memo: "打ち合わせ飲食（割り勘支払分）",
-        expenseScope: "BUSINESS"
-      },
-      voucher: {
-        store: "",
-        amount: "",
-        paymentGroup: "CASH_QR",
-        paymentMethod: "現金",
-        category: "消耗品費",
-        taxRate: "10%",
-        memo: "レシートなし・出金伝票記録",
-        expenseScope: "BUSINESS"
-      }
+    const GROUP_LABELS = {
+      CARD: "カード",
+      CASH_QR: "現金・QR",
+      TAX: "税金関係"
+    };
+
+    const SCOPE_META = {
+      BUSINESS: { label: "💼 仕事", badgeClass: "bg-forest-50 text-forest-900 border-forest-200" },
+      UNCLASSIFIED: { label: "⏳ 未仕分け", badgeClass: "bg-amber-50 text-amber-900 border-amber-200" },
+      PERSONAL: { label: "🏠 個人", badgeClass: "bg-slate-100 text-slate-600 border-slate-200" }
     };
 
     // =========================================================================
-    // 2. アプリケーション状態
+    // 2. アプリ状態
     // =========================================================================
-    let dbInstance = null;
     let receipts = [];
     let selectedMonth = "ALL";
-    let selectedScope = "ALL"; // ALL | BUSINESS | UNCLASSIFIED | PERSONAL
-    let selectedPaymentFilter = "ALL"; // ALL | CARD | CASH_QR | TAX
+    let selectedExpenseScope = "ALL";
+    let selectedPaymentFilter = "ALL";
     let selectedTripTag = "ALL";
     let selectedCategoryFilter = "ALL";
     let searchQuery = "";
-    let listViewMode = "card"; // card | table
-    let currentMainTab = "list"; // list | analytics
-    let exportPaymentScope = "ALL";
+    let listViewMode = "card";
+    let exportScope = "ALL";
     let pdfPerPage = 4;
-
-    let currentEditorImageDataUrl = "";
-    let currentEditorOcrImageDataUrl = "";
-    let currentBatchImageDataUrl = "";
-    let currentBatchCandidates = [];
-    let pendingDuplicateSaveData = null;
-    let activeAbortController = null;
-    let cachedResolvedModels = null;
 
     let apiKey = "";
     let dockOffsetEnabled = true;
 
-    // 起動時の設定＆APIキー自動復旧
-    try {
-      apiKey = localStorage.getItem(API_KEY_STORAGE_KEY) || "";
-      if (!apiKey) {
-        for (let i = 0; i < localStorage.length; i++) {
-          const k = localStorage.key(i);
-          if (!k) continue;
-          const v = (localStorage.getItem(k) || "").trim();
-          if (/^AIza[0-9A-Za-z\-_]{20,}$/.test(v)) {
-            apiKey = v;
-            localStorage.setItem(API_KEY_STORAGE_KEY, apiKey);
-            break;
-          }
-        }
-      }
-      const savedDock = localStorage.getItem(DOCK_OFFSET_STORAGE_KEY);
-      if (savedDock !== null) dockOffsetEnabled = savedDock === "1";
-    } catch {
-      // ignore storage access errors
-    }
+    let currentEditorOcrImage = "";
+    let currentEditorStorageImage = "";
+    let currentBatchItems = [];
+    let currentBatchImage = "";
+    let pendingDuplicateCandidate = null;
+    let activeAbortController = null;
+    let draftSaveTimer = null;
 
     // =========================================================================
-    // 3. DOM参照・ユーティリティ
+    // 3. DOM参照キャッシュ
     // =========================================================================
-    const $ = (id) => document.getElementById(id);
-
     const el = {
-      monthPills: $("month-pills"),
-      draftBanner: $("draft-banner"),
-      draftBannerDetail: $("draft-banner-detail"),
-      btnDiscardDraft: $("btn-discard-draft"),
-      btnRestoreDraft: $("btn-restore-draft"),
-      summaryPeriodLabel: $("summary-period-label"),
-      summaryTotalAmount: $("summary-total-amount"),
-      summaryTotalCount: $("summary-total-count"),
-      summaryInvoiceCount: $("summary-invoice-count"),
-      summaryCardAmount: $("summary-card-amount"),
-      summaryCardCount: $("summary-card-count"),
-      summaryCashAmount: $("summary-cash-amount"),
-      summaryCashCount: $("summary-cash-count"),
-      summaryTaxAmount: $("summary-tax-amount"),
-      summaryTaxCount: $("summary-tax-count"),
-      viewList: $("view-list"),
-      viewAnalytics: $("view-analytics"),
-      expenseScopeTabs: $("expense-scope-tabs"),
-      paymentFilterTabs: $("payment-filter-tabs"),
-      tripTagFilterWrap: $("trip-tag-filter-wrap"),
-      tripTagPills: $("trip-tag-pills"),
-      searchInput: $("search-input"),
-      categoryFilter: $("category-filter"),
-      btnViewTable: $("btn-view-table"),
-      btnViewCard: $("btn-view-card"),
-      emptyState: $("empty-state"),
-      receiptCardsContainer: $("receipt-cards-container"),
-      receiptTableContainer: $("receipt-table-container"),
-      receiptTableBody: $("receipt-table-body"),
-      analyticsPaymentList: $("analytics-payment-list"),
-      analyticsCategoryList: $("analytics-category-list"),
-      analyticsTaxGrid: $("analytics-tax-grid"),
-      navList: $("nav-list"),
-      navAnalytics: $("nav-analytics"),
-      btnScanMain: $("btn-scan-main"),
-      navExport: $("nav-export"),
-      btnManualAdd: $("btn-manual-add"),
-      btnAccount: $("btn-account"),
-      inputReceiptPhoto: $("input-receipt-photo"),
-      inputRestoreJson: $("input-restore-json"),
-      modalEditor: $("modal-editor"),
-      editorModalTitle: $("editor-modal-title"),
-      btnEditorClose: $("btn-editor-close"),
-      btnEditorCancel: $("btn-editor-cancel"),
-      receiptForm: $("receipt-form"),
-      fieldId: $("field-id"),
-      fieldPaymentGroup: $("field-payment-group"),
-      fieldExpenseScope: $("field-expense-scope"),
-      duplicateWarningBox: $("duplicate-warning-box"),
-      duplicateWarningList: $("duplicate-warning-list"),
-      btnDiscardDuplicateInline: $("btn-discard-duplicate-inline"),
-      expenseScopeSelector: $("expense-scope-selector"),
-      btnPreviewZoom: $("btn-preview-zoom"),
-      editorImagePreview: $("editor-image-preview"),
-      editorImagePlaceholder: $("editor-image-placeholder"),
-      btnChangePhoto: $("btn-change-photo"),
-      btnRescanAi: $("btn-rescan-ai"),
-      aiScanHint: $("ai-scan-hint"),
-      aiErrorDetail: $("ai-error-detail"),
-      quickPresetBar: $("quick-preset-bar"),
-      fieldDate: $("field-date"),
-      fieldAmount: $("field-amount"),
-      fieldStore: $("field-store"),
-      paymentGroupSelector: $("payment-group-selector"),
-      fieldCategory: $("field-category"),
-      fieldPaymentMethod: $("field-payment-method"),
-      fieldTaxRate: $("field-tax-rate"),
-      fieldInvoice: $("field-invoice"),
-      fieldMemo: $("field-memo"),
-      fieldTripTag: $("field-trip-tag"),
-      tripTagSuggestions: $("trip-tag-suggestions"),
-      deleteSection: $("delete-section"),
-      btnDeleteTrigger: $("btn-delete-trigger"),
-      deleteConfirmBox: $("delete-confirm-box"),
-      btnDeleteCancel: $("btn-delete-cancel"),
-      btnDeleteConfirm: $("btn-delete-confirm"),
-      modalBatch: $("modal-batch"),
-      batchModalTitle: $("batch-modal-title"),
-      btnBatchClose: $("btn-batch-close"),
-      btnBatchZoom: $("btn-batch-zoom"),
-      batchImagePreview: $("batch-image-preview"),
-      btnBatchScopeBusiness: $("btn-batch-scope-business"),
-      btnBatchScopeUnclassified: $("btn-batch-scope-unclassified"),
-      batchItemsContainer: $("batch-items-container"),
-      btnBatchCancel: $("btn-batch-cancel"),
-      btnBatchSave: $("btn-batch-save"),
-      modalDuplicateConfirm: $("modal-duplicate-confirm"),
-      duplicateModalList: $("duplicate-modal-list"),
-      btnDupSkip: $("btn-dup-skip"),
-      btnDupKeep: $("btn-dup-keep"),
-      btnDupCancel: $("btn-dup-cancel"),
-      modalExport: $("modal-export"),
-      btnExportClose: $("btn-export-close"),
-      exportScopeGroup: $("export-scope-group"),
-      btnDoExportCsv: $("btn-do-export-csv"),
-      pdfLayoutGroup: $("pdf-layout-group"),
-      btnDoExportPdf: $("btn-do-export-pdf"),
-      autosaveCountBadge: $("autosave-count-badge"),
-      btnDoBackupJson: $("btn-do-backup-json"),
-      btnDoRestoreJson: $("btn-do-restore-json"),
-      modalAccount: $("modal-account"),
-      btnAccountClose: $("btn-account-close"),
-      apikeyStatusBadge: $("apikey-status-badge"),
-      fieldGeminiApiKey: $("field-gemini-apikey"),
-      btnSaveApiKey: $("btn-save-apikey"),
-      storageUsageText: $("storage-usage-text"),
-      btnOptimizeExistingImages: $("btn-optimize-existing-images"),
-      btnToggleDockOffset: $("btn-toggle-dock-offset"),
-      modalImageZoom: $("modal-image-zoom"),
-      btnZoomClose: $("btn-zoom-close"),
-      zoomImageTarget: $("zoom-image-target"),
-      loadingOverlay: $("loading-overlay"),
-      loadingTitle: $("loading-title"),
-      loadingSubtitle: $("loading-subtitle"),
-      btnCancelLoading: $("btn-cancel-loading"),
-      toastContainer: $("toast-container"),
-      printArea: $("print-area")
+      monthPills: document.getElementById("month-pills"),
+      draftBanner: document.getElementById("draft-banner"),
+      draftBannerDetail: document.getElementById("draft-banner-detail"),
+      btnDiscardDraft: document.getElementById("btn-discard-draft"),
+      btnRestoreDraft: document.getElementById("btn-restore-draft"),
+
+      summaryPeriodLabel: document.getElementById("summary-period-label"),
+      summaryTotalAmount: document.getElementById("summary-total-amount"),
+      summaryTotalCount: document.getElementById("summary-total-count"),
+      summaryInvoiceCount: document.getElementById("summary-invoice-count"),
+      summaryCardCount: document.getElementById("summary-card-count"),
+      summaryCardAmount: document.getElementById("summary-card-amount"),
+      summaryCashCount: document.getElementById("summary-cash-count"),
+      summaryCashAmount: document.getElementById("summary-cash-amount"),
+      summaryTaxCount: document.getElementById("summary-tax-count"),
+      summaryTaxAmount: document.getElementById("summary-tax-amount"),
+
+      viewList: document.getElementById("view-list"),
+      viewAnalytics: document.getElementById("view-analytics"),
+      navList: document.getElementById("nav-list"),
+      navAnalytics: document.getElementById("nav-analytics"),
+      navExport: document.getElementById("nav-export"),
+      btnScanMain: document.getElementById("btn-scan-main"),
+      btnManualAdd: document.getElementById("btn-manual-add"),
+      btnAccount: document.getElementById("btn-account"),
+
+      tripTagFilterWrap: document.getElementById("trip-tag-filter-wrap"),
+      tripTagPills: document.getElementById("trip-tag-pills"),
+      searchInput: document.getElementById("search-input"),
+      categoryFilter: document.getElementById("category-filter"),
+      btnViewTable: document.getElementById("btn-view-table"),
+      btnViewCard: document.getElementById("btn-view-card"),
+      emptyState: document.getElementById("empty-state"),
+      cardsContainer: document.getElementById("receipt-cards-container"),
+      tableContainer: document.getElementById("receipt-table-container"),
+      tableBody: document.getElementById("receipt-table-body"),
+
+      analyticsPaymentList: document.getElementById("analytics-payment-list"),
+      analyticsCategoryList: document.getElementById("analytics-category-list"),
+      analyticsTaxGrid: document.getElementById("analytics-tax-grid"),
+
+      inputPhoto: document.getElementById("input-receipt-photo"),
+      inputRestoreJson: document.getElementById("input-restore-json"),
+
+      modalEditor: document.getElementById("modal-editor"),
+      editorModalTitle: document.getElementById("editor-modal-title"),
+      btnEditorClose: document.getElementById("btn-editor-close"),
+      btnEditorCancel: document.getElementById("btn-editor-cancel"),
+      receiptForm: document.getElementById("receipt-form"),
+      fieldId: document.getElementById("field-id"),
+      fieldPaymentGroup: document.getElementById("field-payment-group"),
+      fieldExpenseScope: document.getElementById("field-expense-scope"),
+      fieldDate: document.getElementById("field-date"),
+      fieldAmount: document.getElementById("field-amount"),
+      fieldStore: document.getElementById("field-store"),
+      fieldCategory: document.getElementById("field-category"),
+      fieldPaymentMethod: document.getElementById("field-payment-method"),
+      fieldTaxRate: document.getElementById("field-tax-rate"),
+      fieldInvoice: document.getElementById("field-invoice"),
+      fieldMemo: document.getElementById("field-memo"),
+      fieldTripTag: document.getElementById("field-trip-tag"),
+      tripTagSuggestions: document.getElementById("trip-tag-suggestions"),
+
+      duplicateWarningBox: document.getElementById("duplicate-warning-box"),
+      duplicateWarningList: document.getElementById("duplicate-warning-list"),
+      btnDiscardDuplicateInline: document.getElementById("btn-discard-duplicate-inline"),
+
+      btnPreviewZoom: document.getElementById("btn-preview-zoom"),
+      editorImagePreview: document.getElementById("editor-image-preview"),
+      editorImagePlaceholder: document.getElementById("editor-image-placeholder"),
+      btnChangePhoto: document.getElementById("btn-change-photo"),
+      btnRescanAi: document.getElementById("btn-rescan-ai"),
+      aiErrorDetail: document.getElementById("ai-error-detail"),
+
+      deleteSection: document.getElementById("delete-section"),
+      btnDeleteTrigger: document.getElementById("btn-delete-trigger"),
+      deleteConfirmBox: document.getElementById("delete-confirm-box"),
+      btnDeleteCancel: document.getElementById("btn-delete-cancel"),
+      btnDeleteConfirm: document.getElementById("btn-delete-confirm"),
+
+      modalBatch: document.getElementById("modal-batch"),
+      batchModalTitle: document.getElementById("batch-modal-title"),
+      btnBatchClose: document.getElementById("btn-batch-close"),
+      btnBatchCancel: document.getElementById("btn-batch-cancel"),
+      btnBatchSave: document.getElementById("btn-batch-save"),
+      btnBatchZoom: document.getElementById("btn-batch-zoom"),
+      batchImagePreview: document.getElementById("batch-image-preview"),
+      batchItemsContainer: document.getElementById("batch-items-container"),
+      btnBatchScopeBusiness: document.getElementById("btn-batch-scope-business"),
+      btnBatchScopeUnclassified: document.getElementById("btn-batch-scope-unclassified"),
+
+      modalDuplicateConfirm: document.getElementById("modal-duplicate-confirm"),
+      duplicateModalList: document.getElementById("duplicate-modal-list"),
+      btnDupSkip: document.getElementById("btn-dup-skip"),
+      btnDupKeep: document.getElementById("btn-dup-keep"),
+      btnDupCancel: document.getElementById("btn-dup-cancel"),
+
+      modalExport: document.getElementById("modal-export"),
+      btnExportClose: document.getElementById("btn-export-close"),
+      btnDoExportCsv: document.getElementById("btn-do-export-csv"),
+      btnDoExportPdf: document.getElementById("btn-do-export-pdf"),
+      btnDoBackupJson: document.getElementById("btn-do-backup-json"),
+      btnDoRestoreJson: document.getElementById("btn-do-restore-json"),
+      autosaveCountBadge: document.getElementById("autosave-count-badge"),
+
+      modalAccount: document.getElementById("modal-account"),
+      btnAccountClose: document.getElementById("btn-account-close"),
+      fieldGeminiApikey: document.getElementById("field-gemini-apikey"),
+      btnSaveApikey: document.getElementById("btn-save-apikey"),
+      apikeyStatusBadge: document.getElementById("apikey-status-badge"),
+      storageUsageText: document.getElementById("storage-usage-text"),
+      btnOptimizeExistingImages: document.getElementById("btn-optimize-existing-images"),
+      btnToggleDockOffset: document.getElementById("btn-toggle-dock-offset"),
+
+      modalImageZoom: document.getElementById("modal-image-zoom"),
+      btnZoomClose: document.getElementById("btn-zoom-close"),
+      zoomImageTarget: document.getElementById("zoom-image-target"),
+
+      loadingOverlay: document.getElementById("loading-overlay"),
+      loadingTitle: document.getElementById("loading-title"),
+      loadingSubtitle: document.getElementById("loading-subtitle"),
+      btnCancelLoading: document.getElementById("btn-cancel-loading"),
+      toastContainer: document.getElementById("toast-container"),
+      printArea: document.getElementById("print-area")
     };
 
-    function getTodayISO() {
-      const now = new Date();
-      const y = now.getFullYear();
-      const m = String(now.getMonth() + 1).padStart(2, "0");
-      const d = String(now.getDate()).padStart(2, "0");
-      return `${y}-${m}-${d}`;
-    }
-
-    function generateId() {
-      return `rcp_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-    }
-
-    function formatYen(num) {
-      return `¥${Math.round(Number(num) || 0).toLocaleString("ja-JP")}`;
-    }
-
+    // =========================================================================
+    // 4. ユーティリティ
+    // =========================================================================
     function escapeHtml(str) {
-      return String(str || "")
+      if (str === null || str === undefined) return "";
+      return String(str)
         .replace(/&/g, "&amp;")
         .replace(/</g, "&lt;")
         .replace(/>/g, "&gt;")
@@ -948,75 +880,64 @@
         .replace(/'/g, "&#39;");
     }
 
-    function getMonthKey(dateStr) {
-      if (!dateStr || typeof dateStr !== "string" || dateStr.length < 7) return "不明";
-      return dateStr.slice(0, 7);
+    function formatYen(amount) {
+      const n = Number(amount) || 0;
+      return "¥" + Math.round(n).toLocaleString("ja-JP");
     }
 
-    function formatMonthLabel(ym) {
-      if (!ym || ym === "ALL") return "すべての期間";
-      if (ym === "不明") return "日付不明";
-      const [y, m] = ym.split("-");
-      return `${y}年${Number(m)}月`;
+    function getTodayISO() {
+      const d = new Date();
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, "0");
+      const day = String(d.getDate()).padStart(2, "0");
+      return `${y}-${m}-${day}`;
     }
 
-    function getScopeMeta(scope) {
-      if (scope === "PERSONAL") {
-        return { label: "🏠 個人", badgeClass: "bg-slate-100 text-slate-600 border-slate-200" };
+    function normalizeDateString(raw) {
+      if (!raw) return getTodayISO();
+      const cleaned = String(raw).trim().replace(/[./年]/g, "-").replace(/月/g, "-").replace(/日/g, "");
+      const m = cleaned.match(/(\d{4})-(\d{1,2})-(\d{1,2})/);
+      if (m) {
+        return `${m[1]}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}`;
       }
-      if (scope === "UNCLASSIFIED") {
-        return { label: "⏳ 未仕分け", badgeClass: "bg-amber-50 text-amber-800 border-amber-200" };
-      }
-      return { label: "💼 仕事", badgeClass: "bg-forest-50 text-forest-800 border-forest-200" };
+      return getTodayISO();
     }
 
-    function getNextScope(scope) {
-      if (scope === "BUSINESS") return "PERSONAL";
-      if (scope === "PERSONAL") return "UNCLASSIFIED";
-      return "BUSINESS";
-    }
-
-    function getGroupLabel(group) {
-      if (group === "CARD") return "カード";
-      if (group === "TAX") return "税金関係";
-      return "現金・PayPay";
-    }
-
-    function getGroupBadgeClass(group) {
-      if (group === "CARD") return "bg-sky-50 text-sky-800";
-      if (group === "TAX") return "bg-amber-50 text-amber-800";
-      return "bg-emerald-50 text-emerald-800";
+    function generateId() {
+      return "rcpt_" + Date.now() + "_" + Math.random().toString(36).slice(2, 8);
     }
 
     function showToast(message, type = "success") {
-      const div = document.createElement("div");
-      const color =
-        type === "error"
-          ? "bg-rose-600 text-white"
-          : type === "info"
-          ? "bg-slate-800 text-white"
-          : "bg-forest-800 text-white";
-      div.className = `pointer-events-auto px-4 py-2.5 rounded-2xl text-xs font-bold shadow-lg text-center transition-all duration-300 ${color}`;
-      div.textContent = message;
-      el.toastContainer.appendChild(div);
+      const node = document.createElement("div");
+      const bg = type === "error"
+        ? "bg-rose-600 text-white"
+        : type === "warn"
+          ? "bg-amber-600 text-white"
+          : "bg-slate-900 text-white";
+      node.className = `pointer-events-auto px-4 py-2.5 rounded-2xl shadow-lg text-xs font-extrabold text-center transition-all duration-200 ${bg}`;
+      node.textContent = message;
+      el.toastContainer.appendChild(node);
       setTimeout(() => {
-        div.style.opacity = "0";
-        div.style.transform = "translateY(-6px)";
-        setTimeout(() => div.remove(), 300);
+        node.style.opacity = "0";
+        node.style.transform = "translateY(-6px)";
+        setTimeout(() => node.remove(), 220);
       }, 2800);
     }
 
-    function setLoading(show, title = "AIがレシートを読み取り中...", subtitle = "軽量高速モードで解析しています") {
-      el.loadingTitle.textContent = title;
-      el.loadingSubtitle.textContent = subtitle;
-      el.loadingOverlay.classList.toggle("hidden", !show);
+    function setLoading(visible, title = "AIがレシートを読み取り中...", subtitle = "単一タイル高速モードで解析しています") {
+      if (visible) {
+        el.loadingTitle.textContent = title;
+        el.loadingSubtitle.textContent = subtitle;
+        el.loadingOverlay.classList.remove("hidden");
+      } else {
+        el.loadingOverlay.classList.add("hidden");
+      }
     }
 
     // =========================================================================
-    // 4. IndexedDB 永続化 ＆ 旧データ自動復旧エンジン
+    // 5. IndexedDB 大容量保存 & 旧データベース自動復旧エンジン
     // =========================================================================
-    function openDatabase() {
-      if (dbInstance) return Promise.resolve(dbInstance);
+    function openReceiptDB() {
       return new Promise((resolve, reject) => {
         const req = indexedDB.open(DB_NAME, DB_VERSION);
         req.onupgradeneeded = (e) => {
@@ -1025,280 +946,237 @@
             db.createObjectStore(STORE_RECEIPTS, { keyPath: "id" });
           }
         };
-        req.onsuccess = (e) => {
-          dbInstance = e.target.result;
-          resolve(dbInstance);
-        };
+        req.onsuccess = () => resolve(req.result);
         req.onerror = () => reject(req.error);
       });
     }
 
-    function normalizeReceipt(raw) {
-      const amount = Math.max(0, Math.round(Number(raw.amount ?? raw.total ?? 0) || 0));
-      const rawScope = raw.expenseScope || raw.scope || "BUSINESS";
-      const scope = ["BUSINESS", "UNCLASSIFIED", "PERSONAL"].includes(rawScope)
-        ? rawScope
+    async function loadAllReceiptsFromDB() {
+      try {
+        const db = await openReceiptDB();
+        return await new Promise((resolve, reject) => {
+          const tx = db.transaction(STORE_RECEIPTS, "readonly");
+          const store = tx.objectStore(STORE_RECEIPTS);
+          const req = store.getAll();
+          req.onsuccess = () => resolve(req.result || []);
+          req.onerror = () => reject(req.error);
+        });
+      } catch (err) {
+        console.error("IndexedDB load error:", err);
+        return [];
+      }
+    }
+
+    async function saveReceiptToDB(item) {
+      const db = await openReceiptDB();
+      return await new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_RECEIPTS, "readwrite");
+        const store = tx.objectStore(STORE_RECEIPTS);
+        const req = store.put(item);
+        req.onsuccess = () => resolve();
+        req.onerror = () => reject(req.error);
+      });
+    }
+
+    async function saveManyReceiptsToDB(items) {
+      if (!items || items.length === 0) return;
+      const db = await openReceiptDB();
+      return await new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_RECEIPTS, "readwrite");
+        const store = tx.objectStore(STORE_RECEIPTS);
+        for (const item of items) {
+          store.put(item);
+        }
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    }
+
+    async function deleteReceiptFromDB(id) {
+      const db = await openReceiptDB();
+      return await new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_RECEIPTS, "readwrite");
+        const store = tx.objectStore(STORE_RECEIPTS);
+        const req = store.delete(id);
+        req.onsuccess = () => resolve();
+        req.onerror = () => reject(req.error);
+      });
+    }
+
+    function normalizeReceiptRecord(raw) {
+      if (!raw || typeof raw !== "object") return null;
+      const scope = ["BUSINESS", "UNCLASSIFIED", "PERSONAL"].includes(raw.expenseScope)
+        ? raw.expenseScope
         : "BUSINESS";
-      const rawGroup = raw.paymentGroup || raw.group || "CASH_QR";
-      const group = ["CARD", "CASH_QR", "TAX"].includes(rawGroup)
-        ? rawGroup
+      const group = ["CARD", "CASH_QR", "TAX"].includes(raw.paymentGroup)
+        ? raw.paymentGroup
         : "CASH_QR";
-      const rawTax = raw.taxRate || raw.tax || "10%";
-      const taxRate = ["10%", "8%", "混在", "非課税"].includes(rawTax) ? rawTax : "10%";
       return {
-        id: raw.id || generateId(),
-        date: raw.date || getTodayISO(),
-        amount,
-        store: String(raw.store || raw.storeName || raw.merchant || raw.shopName || "").trim(),
+        id: String(raw.id || generateId()),
+        date: normalizeDateString(raw.date),
+        amount: Math.max(0, Math.round(Number(raw.amount) || 0)),
+        store: String(raw.store || "").trim(),
         paymentGroup: group,
-        paymentMethod: String(raw.paymentMethod || raw.payment || "現金").trim(),
-        category: CATEGORIES.includes(raw.category) ? raw.category : "消耗品費",
-        taxRate,
-        invoiceNumber: String(raw.invoiceNumber || raw.invoice || "").trim().toUpperCase(),
-        memo: String(raw.memo || raw.note || "").trim(),
-        tripTag: String(raw.tripTag || raw.tag || "").trim(),
+        paymentMethod: String(raw.paymentMethod || (group === "CARD" ? "クレジットカード" : group === "TAX" ? "納付書・税金" : "現金")),
+        category: CATEGORIES.includes(raw.category) ? raw.category : (group === "TAX" ? "租税公課" : "消耗品費"),
+        taxRate: ["10%", "8%", "混在", "非課税"].includes(raw.taxRate) ? raw.taxRate : "10%",
+        invoiceNumber: String(raw.invoiceNumber || "").trim().toUpperCase(),
+        memo: String(raw.memo || "").trim(),
+        tripTag: String(raw.tripTag || "").trim(),
         expenseScope: scope,
-        imageDataUrl: raw.imageDataUrl || raw.image || raw.imageUrl || raw.photo || "",
+        imageDataUrl: typeof raw.imageDataUrl === "string" ? raw.imageDataUrl : "",
         createdAt: Number(raw.createdAt) || Date.now(),
         updatedAt: Number(raw.updatedAt) || Date.now()
       };
     }
 
-    function isReceiptLikeObject(obj) {
-      if (!obj || typeof obj !== "object" || Array.isArray(obj)) return false;
-      const hasCoreField =
-        "amount" in obj ||
-        "total" in obj ||
-        "store" in obj ||
-        "storeName" in obj ||
-        "merchant" in obj;
-      const hasDateOrImage = "date" in obj || "imageDataUrl" in obj || "image" in obj;
-      return hasCoreField && hasDateOrImage;
-    }
+    async function recoverLegacyDataIfAny() {
+      let recoveredCount = 0;
+      const existingIds = new Set(receipts.map((r) => r.id));
+      const candidates = [];
 
-    function extractReceiptsFromUnknownValue(val) {
-      const found = [];
-      if (!val) return found;
-      if (Array.isArray(val)) {
-        for (const item of val) {
-          if (isReceiptLikeObject(item)) found.push(item);
-        }
-      } else if (typeof val === "object") {
-        if (Array.isArray(val.receipts)) {
-          for (const item of val.receipts) {
-            if (isReceiptLikeObject(item)) found.push(item);
-          }
-        } else if (Array.isArray(val.items)) {
-          for (const item of val.items) {
-            if (isReceiptLikeObject(item)) found.push(item);
-          }
-        } else if (isReceiptLikeObject(val)) {
-          found.push(val);
-        }
-      }
-      return found;
-    }
+      // 1) localStorage内の旧データ・APIキー探索
+      try {
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (!k) continue;
+          const val = localStorage.getItem(k);
+          if (!val) continue;
 
-    function readAllItemsFromOtherDB(dbName) {
-      return new Promise((resolve) => {
-        try {
-          const req = indexedDB.open(dbName);
-          req.onupgradeneeded = () => {
-            try { req.transaction.abort(); } catch {}
-          };
-          req.onerror = () => resolve([]);
-          req.onsuccess = async (e) => {
-            const otherDb = e.target.result;
-            const collected = [];
+          if (!apiKey && (k.includes("api") || k.includes("gemini") || k.includes("key")) && val.startsWith("AIza")) {
+            apiKey = val.trim();
+            localStorage.setItem(API_KEY_STORAGE_KEY, apiKey);
+          }
+
+          if (val.startsWith("[") || val.startsWith("{")) {
             try {
-              const storeNames = Array.from(otherDb.objectStoreNames || []);
-              for (const sName of storeNames) {
-                const items = await new Promise((res) => {
-                  try {
-                    const tx = otherDb.transaction(sName, "readonly");
-                    const getAllReq = tx.objectStore(sName).getAll();
-                    getAllReq.onsuccess = () => res(getAllReq.result || []);
-                    getAllReq.onerror = () => res([]);
-                  } catch {
-                    res([]);
+              const parsed = JSON.parse(val);
+              const arr = Array.isArray(parsed)
+                ? parsed
+                : Array.isArray(parsed?.receipts)
+                  ? parsed.receipts
+                  : null;
+              if (arr) {
+                for (const item of arr) {
+                  if (item && (item.store !== undefined || item.amount !== undefined) && item.date) {
+                    const norm = normalizeReceiptRecord(item);
+                    if (norm && !existingIds.has(norm.id)) {
+                      existingIds.add(norm.id);
+                      candidates.push(norm);
+                    }
                   }
-                });
-                for (const raw of items) {
-                  collected.push(...extractReceiptsFromUnknownValue(raw));
                 }
               }
             } catch {
-              // ignore
-            } finally {
-              otherDb.close();
+              // ignore non-json
             }
-            resolve(collected);
-          };
+          }
+        }
+      } catch {
+        // ignore
+      }
+
+      // 2) IndexedDB内の他の旧DBを全探索
+      if (typeof indexedDB.databases === "function") {
+        try {
+          const dbs = await indexedDB.databases();
+          for (const info of dbs) {
+            if (!info.name || info.name === DB_NAME) continue;
+            try {
+              const legacyDb = await new Promise((resolve, reject) => {
+                const req = indexedDB.open(info.name);
+                req.onsuccess = () => resolve(req.result);
+                req.onerror = () => reject(req.error);
+              });
+              const storeNames = Array.from(legacyDb.objectStoreNames);
+              for (const sName of storeNames) {
+                const rows = await new Promise((resolve) => {
+                  try {
+                    const tx = legacyDb.transaction(sName, "readonly");
+                    const req = tx.objectStore(sName).getAll();
+                    req.onsuccess = () => resolve(req.result || []);
+                    req.onerror = () => resolve([]);
+                  } catch {
+                    resolve([]);
+                  }
+                });
+                for (const row of rows) {
+                  if (row && typeof row === "object") {
+                    if (!apiKey && typeof row.value === "string" && row.value.startsWith("AIza")) {
+                      apiKey = row.value.trim();
+                      localStorage.setItem(API_KEY_STORAGE_KEY, apiKey);
+                    }
+                    if ((row.store !== undefined || row.amount !== undefined) && row.date) {
+                      const norm = normalizeReceiptRecord(row);
+                      if (norm && !existingIds.has(norm.id)) {
+                        existingIds.add(norm.id);
+                        candidates.push(norm);
+                      }
+                    }
+                  }
+                }
+              }
+              legacyDb.close();
+            } catch {
+              // ignore single legacy db error
+            }
+          }
         } catch {
-          resolve([]);
+          // ignore
         }
-      });
-    }
-
-    async function recoverLegacyStorageIntoDB(db, existingReceipts) {
-      const existingIds = new Set(existingReceipts.map((r) => r.id));
-      const existingSignatures = new Set(
-        existingReceipts.map((r) => `${r.date}|${r.amount}|${r.store}`)
-      );
-      const candidates = [];
-
-      // 1) localStorage内のすべてのキーから過去データを探索
-      try {
-        for (let i = 0; i < localStorage.length; i++) {
-          const key = localStorage.key(i);
-          if (!key || key === DRAFT_STORAGE_KEY || key === API_KEY_STORAGE_KEY || key === DOCK_OFFSET_STORAGE_KEY) {
-            continue;
-          }
-          const rawStr = localStorage.getItem(key);
-          if (!rawStr || (rawStr[0] !== "[" && rawStr[0] !== "{")) continue;
-          try {
-            const parsed = JSON.parse(rawStr);
-            candidates.push(...extractReceiptsFromUnknownValue(parsed));
-          } catch {
-            // ignore non-JSON
-          }
-        }
-      } catch {
-        // ignore
       }
 
-      // 2) 端末内の別名IndexedDBをすべてスキャンして過去データを探索
-      const dbNamesToCheck = new Set([
-        "receipt_manager_db",
-        "ReceiptManagerDB",
-        "ReceiptAppDB",
-        "receipt-manager-db",
-        "receipt_app_db",
-        "receipts_db",
-        "receipt_db",
-        "ReceiptDB",
-        "kakeibo_receipts_db",
-        "receipt_manager_v1",
-        "receipt_manager_v2"
-      ]);
-      try {
-        if (typeof indexedDB.databases === "function") {
-          const allDbs = await indexedDB.databases();
-          for (const info of allDbs) {
-            if (info && info.name && info.name !== DB_NAME) {
-              dbNamesToCheck.add(info.name);
-            }
-          }
-        }
-      } catch {
-        // ignore
+      if (candidates.length > 0) {
+        await saveManyReceiptsToDB(candidates);
+        receipts = [...receipts, ...candidates];
+        recoveredCount = candidates.length;
       }
-
-      for (const name of dbNamesToCheck) {
-        if (name === DB_NAME) continue;
-        const found = await readAllItemsFromOtherDB(name);
-        candidates.push(...found);
-      }
-
-      // 3) 未登録のデータだけを現在のDBへ安全にコピー（元のDBは削除せず保持）
-      const toInsert = [];
-      for (const raw of candidates) {
-        const norm = normalizeReceipt(raw);
-        const sig = `${norm.date}|${norm.amount}|${norm.store}`;
-        if (existingIds.has(norm.id) || existingSignatures.has(sig)) continue;
-        existingIds.add(norm.id);
-        existingSignatures.add(sig);
-        toInsert.push(norm);
-      }
-
-      if (toInsert.length > 0) {
-        const tx = db.transaction(STORE_RECEIPTS, "readwrite");
-        const store = tx.objectStore(STORE_RECEIPTS);
-        for (const item of toInsert) {
-          store.put(item);
-        }
-        await new Promise((res, rej) => {
-          tx.oncomplete = res;
-          tx.onerror = rej;
-        });
-      }
-
-      return toInsert.length;
-    }
-
-    async function loadAllReceiptsFromDB() {
-      const db = await openDatabase();
-
-      const readCurrent = () =>
-        new Promise((resolve, reject) => {
-          const tx = db.transaction(STORE_RECEIPTS, "readonly");
-          const store = tx.objectStore(STORE_RECEIPTS);
-          const req = store.getAll();
-          req.onsuccess = () => {
-            const list = (req.result || []).map(normalizeReceipt);
-            list.sort((a, b) => (b.date || "").localeCompare(a.date || "") || b.createdAt - a.createdAt);
-            resolve(list);
-          };
-          req.onerror = () => reject(req.error);
-        });
-
-      let list = await readCurrent();
-
-      try {
-        const recoveredCount = await recoverLegacyStorageIntoDB(db, list);
-        if (recoveredCount > 0) {
-          list = await readCurrent();
-          showToast(`以前のレシート ${recoveredCount}件 を自動復旧しました！`);
-        }
-      } catch {
-        // ignore recovery error
-      }
-
-      receipts = list;
-      return list;
-    }
-
-    async function saveReceiptToDB(item) {
-      const db = await openDatabase();
-      const norm = normalizeReceipt(item);
-      await new Promise((resolve, reject) => {
-        const tx = db.transaction(STORE_RECEIPTS, "readwrite");
-        tx.objectStore(STORE_RECEIPTS).put(norm);
-        tx.oncomplete = resolve;
-        tx.onerror = () => reject(tx.error);
-      });
-      const idx = receipts.findIndex((r) => r.id === norm.id);
-      if (idx >= 0) receipts[idx] = norm;
-      else receipts.unshift(norm);
-      receipts.sort((a, b) => (b.date || "").localeCompare(a.date || "") || b.createdAt - a.createdAt);
-      return norm;
-    }
-
-    async function deleteReceiptFromDB(id) {
-      const db = await openDatabase();
-      await new Promise((resolve, reject) => {
-        const tx = db.transaction(STORE_RECEIPTS, "readwrite");
-        tx.objectStore(STORE_RECEIPTS).delete(id);
-        tx.oncomplete = resolve;
-        tx.onerror = () => reject(tx.error);
-      });
-      receipts = receipts.filter((r) => r.id !== id);
+      return recoveredCount;
     }
 
     // =========================================================================
-    // 5. 画像圧縮（AI読み取り用＆軽量保存用）
+    // 6. 画像軽量圧縮（単一タイル最適化）
     // =========================================================================
-    function readFileAsDataUrl(file) {
+    function compressImageFile(file, maxDim = OCR_IMAGE_MAX_DIM, quality = OCR_IMAGE_QUALITY) {
       return new Promise((resolve, reject) => {
         const reader = new FileReader();
-        reader.onload = () => resolve(reader.result);
-        reader.onerror = reject;
+        reader.onload = () => {
+          const img = new Image();
+          img.onload = () => {
+            let w = img.width;
+            let h = img.height;
+            if (w > maxDim || h > maxDim) {
+              if (w >= h) {
+                h = Math.round((h * maxDim) / w);
+                w = maxDim;
+              } else {
+                w = Math.round((w * maxDim) / h);
+                h = maxDim;
+              }
+            }
+            const canvas = document.createElement("canvas");
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext("2d");
+            ctx.fillStyle = "#FFFFFF";
+            ctx.fillRect(0, 0, w, h);
+            ctx.drawImage(img, 0, 0, w, h);
+            resolve(canvas.toDataURL("image/jpeg", quality));
+          };
+          img.onerror = () => reject(new Error("画像のデコードに失敗しました"));
+          img.src = reader.result;
+        };
+        reader.onerror = () => reject(new Error("ファイルの読み込みに失敗しました"));
         reader.readAsDataURL(file);
       });
     }
 
-    function compressImageSource(dataUrl, maxDim, quality) {
-      return new Promise((resolve, reject) => {
+    function compressDataUrl(dataUrl, maxDim = STORAGE_IMAGE_MAX_DIM, quality = STORAGE_IMAGE_QUALITY) {
+      return new Promise((resolve) => {
+        if (!dataUrl || !dataUrl.startsWith("data:image")) {
+          resolve(dataUrl || "");
+          return;
+        }
         const img = new Image();
         img.onload = () => {
           let w = img.width;
@@ -1321,167 +1199,103 @@
           ctx.drawImage(img, 0, 0, w, h);
           resolve(canvas.toDataURL("image/jpeg", quality));
         };
-        img.onerror = reject;
+        img.onerror = () => resolve(dataUrl);
         img.src = dataUrl;
       });
     }
 
-    async function compressImageFile(file, maxDim, quality) {
-      const rawUrl = await readFileAsDataUrl(file);
-      return compressImageSource(rawUrl, maxDim, quality);
-    }
-
     // =========================================================================
-    // 6. Gemini AI 高速レシート読み取り（複数枚まとめ撮り・海外外貨対応）
+    // 7. Gemini AI 高速レシート読み取り（単一タイル・構造化出力・複数枚対応）
     // =========================================================================
-    async function resolveGeminiModels() {
-      if (cachedResolvedModels && cachedResolvedModels.length > 0) {
-        return cachedResolvedModels;
+    const FAST_GEMINI_MODELS = [
+      "gemini-3.5-flash-lite",
+      "gemini-3.8-flash",
+      "gemini-3.5-flash"
+    ];
+
+    const OCR_RESPONSE_SCHEMA = {
+      type: "ARRAY",
+      items: {
+        type: "OBJECT",
+        properties: {
+          date: { type: "STRING" },
+          amount: { type: "INTEGER" },
+          store: { type: "STRING" },
+          paymentGroup: { type: "STRING", enum: ["CARD", "CASH_QR", "TAX"] },
+          paymentMethod: {
+            type: "STRING",
+            enum: ["現金", "クレジットカード", "PayPay", "QR決済", "電子マネー", "銀行振込", "口座振替", "納付書・税金", "その他"]
+          },
+          category: { type: "STRING", enum: CATEGORIES },
+          taxRate: { type: "STRING", enum: ["10%", "8%", "混在", "非課税"] },
+          invoiceNumber: { type: "STRING" },
+          memo: { type: "STRING" },
+          isForeignCurrency: { type: "BOOLEAN" },
+          foreignCurrencyCode: { type: "STRING" },
+          foreignAmount: { type: "STRING" }
+        },
+        required: ["date", "amount", "store", "paymentGroup", "paymentMethod", "category", "taxRate", "invoiceNumber", "memo", "isForeignCurrency"]
       }
-
-      const fallback = [
-        "gemini-3.5-flash-lite",
-        "gemini-3.5-flash",
-        "gemini-3-flash"
-      ];
-
-      if (!apiKey) return fallback;
-
-      try {
-        const ctrl = new AbortController();
-        const timer = setTimeout(() => ctrl.abort(), 6000);
-        const res = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`,
-          { signal: ctrl.signal }
-        );
-        clearTimeout(timer);
-        if (!res.ok) return fallback;
-
-        const data = await res.json();
-        const available = (data.models || [])
-          .filter((m) => (m.supportedGenerationMethods || []).includes("generateContent"))
-          .map((m) => String(m.name || "").replace(/^models\//, ""))
-          .filter((name) => {
-            if (!name.includes("gemini")) return false;
-            if (name.includes("embedding") || name.includes("aqa") || name.includes("tts") || name.includes("image")) return false;
-            // 廃止された2.0系・2.5系モデルを除外
-            if (name.includes("2.0-") || name.includes("2.5-")) return false;
-            return true;
-          });
-
-        const preferredOrder = [
-          "gemini-3.5-flash-lite",
-          "gemini-3.5-flash",
-          "gemini-3-flash"
-        ];
-
-        const ordered = [];
-        for (const p of preferredOrder) {
-          const exact = available.find((a) => a === p);
-          if (exact && !ordered.includes(exact)) ordered.push(exact);
-          const prefix = available.find((a) => a.startsWith(p) && !ordered.includes(a));
-          if (prefix) ordered.push(prefix);
-        }
-        for (const a of available) {
-          if (a.includes("flash") && !ordered.includes(a)) ordered.push(a);
-        }
-
-        cachedResolvedModels = ordered.length > 0 ? ordered.slice(0, 4) : fallback;
-        return cachedResolvedModels;
-      } catch {
-        return fallback;
-      }
-    }
+    };
 
     function buildOcrPrompt() {
-      return `画像に写っているレシート・領収書をすべて読み取り、JSON配列のみを返してください（説明文やマークダウン不要）。
-画像に複数枚（2〜5枚）写っている場合は、1枚ずつ別要素として配列に含めてください。
-
-各要素の形式:
-{
-  "date": "YYYY-MM-DD（不明なら空文字）",
-  "amount": 税込合計金額の整数（円。外貨の場合は概算の日本円整数）,
-  "store": "店名または支払先",
-  "paymentGroup": "CARD" | "CASH_QR" | "TAX",
-  "paymentMethod": "現金" | "クレジットカード" | "PayPay" | "QR決済" | "電子マネー" | "銀行振込" | "口座振替" | "納付書・税金" | "その他",
-  "category": "${CATEGORIES.join('" | "')}",
-  "taxRate": "10%" | "8%" | "混在" | "非課税",
-  "invoiceNumber": "Tから始まる13桁番号（なければ空文字）",
-  "memo": "主な品目（20文字以内）",
-  "isForeignCurrency": true または false,
-  "foreignCurrencyCode": "USD/EUR/KRW等（日本円なら空文字）",
-  "foreignAmount": "外貨の元金額文字列（日本円なら空文字）"
-}
-
-ルール:
-- 税金・国保・年金・税務署等の納付書は paymentGroup="TAX", category="租税公課", taxRate="非課税"。
-- クレジットカード支払いは paymentGroup="CARD", paymentMethod="クレジットカード"。
-- 海外・外貨レシート（$, €, ₩等）は isForeignCurrency=true, taxRate="非課税" にし、概算の日本円整数を amount に入れる。`;
+      return `画像内のレシート・領収書（複数枚あれば全枚）を抽出しJSON配列で返却。
+- date: YYYY-MM-DD（不明は""）
+- amount: 税込合計の日本円整数（外貨は概算円整数）
+- store: 店名・支払先
+- paymentGroup: カード払い="CARD"、税金・国保・年金納付書="TAX"、それ以外="CASH_QR"
+- category: 最適な勘定科目（税金納付書は"租税公課"）
+- taxRate: 10%/8%/混在/非課税（外貨・税金は"非課税"）
+- invoiceNumber: T+13桁番号（なければ""）
+- memo: 主な品目15字以内
+- isForeignCurrency: 外貨レシートならtrue（foreignCurrencyCode, foreignAmountも記載）`;
     }
 
     function parseJsonFromAiText(text) {
-      const cleaned = String(text || "")
-        .replace(/```json/gi, "")
-        .replace(/```/g, "")
-        .trim();
-      const firstBracket = cleaned.indexOf("[");
-      const firstBrace = cleaned.indexOf("{");
-      let start = -1;
-      let end = -1;
-
-      if (firstBracket !== -1 && (firstBrace === -1 || firstBracket < firstBrace)) {
-        start = firstBracket;
-        end = cleaned.lastIndexOf("]");
-      } else if (firstBrace !== -1) {
-        start = firstBrace;
-        end = cleaned.lastIndexOf("}");
+      if (!text) return [];
+      const cleaned = text.replace(/```json\s*/gi, "").replace(/```\s*/g, "").trim();
+      try {
+        const parsed = JSON.parse(cleaned);
+        return Array.isArray(parsed) ? parsed : [parsed];
+      } catch {
+        const start = cleaned.indexOf("[");
+        const end = cleaned.lastIndexOf("]");
+        if (start !== -1 && end > start) {
+          try {
+            return JSON.parse(cleaned.slice(start, end + 1));
+          } catch {
+            return [];
+          }
+        }
+        return [];
       }
-
-      const slice = start !== -1 && end > start ? cleaned.slice(start, end + 1) : cleaned;
-      const parsed = JSON.parse(slice);
-      if (Array.isArray(parsed)) return parsed;
-      if (parsed && Array.isArray(parsed.receipts)) return parsed.receipts;
-      if (parsed && typeof parsed === "object") return [parsed];
-      return [];
     }
 
     function normalizeAiResultItem(raw) {
-      const isForeign = Boolean(raw.isForeignCurrency) || Boolean(raw.foreignCurrencyCode);
-      const foreignCode = String(raw.foreignCurrencyCode || "").trim().toUpperCase();
-      const foreignAmt = String(raw.foreignAmount || "").trim();
+      const group = ["CARD", "CASH_QR", "TAX"].includes(raw?.paymentGroup) ? raw.paymentGroup : "CASH_QR";
+      const isForeign = Boolean(raw?.isForeignCurrency);
+      const currencyCode = String(raw?.foreignCurrencyCode || "").trim().toUpperCase();
+      const foreignAmt = String(raw?.foreignAmount || "").trim();
 
-      let memo = String(raw.memo || "").trim();
-      let taxRate = ["10%", "8%", "混在", "非課税"].includes(raw.taxRate) ? raw.taxRate : "10%";
-      let tripTag = "";
-
-      if (isForeign) {
-        taxRate = "非課税";
-        tripTag = "海外";
-        const foreignNote = foreignCode || foreignAmt
-          ? `【外貨: ${[foreignCode, foreignAmt].filter(Boolean).join(" ")}（概算円換算・確定額要確認）】`
-          : "【外貨レシート（概算円換算・確定額要確認）】";
+      let memo = String(raw?.memo || "").trim();
+      if (isForeign && (currencyCode || foreignAmt)) {
+        const foreignNote = `[外貨: ${currencyCode} ${foreignAmt}]`.trim();
         memo = memo ? `${memo} ${foreignNote}` : foreignNote;
       }
 
-      const paymentGroup = ["CARD", "CASH_QR", "TAX"].includes(raw.paymentGroup)
-        ? raw.paymentGroup
-        : "CASH_QR";
-      const category = CATEGORIES.includes(raw.category) ? raw.category : "消耗品費";
-      const dateStr = /^\d{4}-\d{2}-\d{2}$/.test(String(raw.date || ""))
-        ? String(raw.date)
-        : getTodayISO();
+      const invMatch = String(raw?.invoiceNumber || "").toUpperCase().match(/T\d{13}/);
 
       return {
-        date: dateStr,
-        amount: Math.max(0, Math.round(Number(raw.amount) || 0)),
-        store: String(raw.store || "").trim(),
-        paymentGroup,
-        paymentMethod: String(raw.paymentMethod || (paymentGroup === "CARD" ? "クレジットカード" : "現金")).trim(),
-        category,
-        taxRate,
-        invoiceNumber: String(raw.invoiceNumber || "").trim().toUpperCase().replace(/[^T0-9]/g, ""),
+        date: raw?.date ? normalizeDateString(raw.date) : getTodayISO(),
+        amount: Math.max(0, Math.round(Number(raw?.amount) || 0)),
+        store: String(raw?.store || "").trim(),
+        paymentGroup: group,
+        paymentMethod: String(raw?.paymentMethod || (group === "CARD" ? "クレジットカード" : group === "TAX" ? "納付書・税金" : "現金")),
+        category: CATEGORIES.includes(raw?.category) ? raw.category : (group === "TAX" ? "租税公課" : "消耗品費"),
+        taxRate: isForeign ? "非課税" : (["10%", "8%", "混在", "非課税"].includes(raw?.taxRate) ? raw.taxRate : "10%"),
+        invoiceNumber: invMatch ? invMatch[0] : "",
         memo,
-        tripTag,
+        tripTag: isForeign ? "海外" : "",
         expenseScope: "BUSINESS"
       };
     }
@@ -1489,17 +1303,14 @@
     async function callGeminiVisionSingleModel(modelName, base64Data, signal) {
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
-      const buildBody = (withThinkingConfig) => {
+      const buildBody = (withExtras) => {
         const generationConfig = {
           temperature: 0.1,
-          responseMimeType: "application/json"
+          responseMimeType: "application/json",
+          responseSchema: OCR_RESPONSE_SCHEMA
         };
-        if (withThinkingConfig) {
-          if (modelName.includes("gemini-3")) {
-            generationConfig.thinkingConfig = { thinkingLevel: "minimal" };
-          } else if (modelName.includes("gemini-2.5")) {
-            generationConfig.thinkingConfig = { thinkingBudget: 0 };
-          }
+        if (withExtras && modelName.includes("gemini-3")) {
+          generationConfig.thinkingConfig = { thinkingLevel: "minimal" };
         }
         return {
           contents: [
@@ -1519,17 +1330,17 @@
         };
       };
 
-      const doFetch = async (withThinking) => {
+      const doFetch = async (withExtras) => {
         const timeoutCtrl = new AbortController();
         const onParentAbort = () => timeoutCtrl.abort("USER_ABORT");
         if (signal) signal.addEventListener("abort", onParentAbort, { once: true });
-        const timer = setTimeout(() => timeoutCtrl.abort("TIMEOUT"), 22000);
+        const timer = setTimeout(() => timeoutCtrl.abort("TIMEOUT"), 18000);
 
         try {
           const res = await fetch(url, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(buildBody(withThinking)),
+            body: JSON.stringify(buildBody(withExtras)),
             signal: timeoutCtrl.signal
           });
           clearTimeout(timer);
@@ -1550,7 +1361,6 @@
 
       let res = await doFetch(true);
       if (res.status === 400) {
-        // thinkingConfig非対応モデルの場合は設定なしで再試行
         res = await doFetch(false);
       }
 
@@ -1585,15 +1395,14 @@
       if (!base64Data) throw new Error("画像データが不正です");
 
       activeAbortController = new AbortController();
-      const models = await resolveGeminiModels();
       let lastError = null;
 
-      for (let i = 0; i < models.length; i++) {
-        const modelName = models[i];
+      for (let i = 0; i < FAST_GEMINI_MODELS.length; i++) {
+        const modelName = FAST_GEMINI_MODELS[i];
         setLoading(
           true,
           "AIがレシートを読み取り中...",
-          `高速解析中（${modelName}）`
+          `単一タイル高速モードで解析中（${modelName}）`
         );
         try {
           const results = await callGeminiVisionSingleModel(
@@ -1623,382 +1432,373 @@
     }
 
     // =========================================================================
-    // 7. フィルタリング・重複検知・集計ロジック
+    // 8. フィルタリング・重複検知・集計ロジック
     // =========================================================================
-    function getMonthFilteredReceipts() {
-      if (selectedMonth === "ALL") return receipts;
-      return receipts.filter((r) => getMonthKey(r.date) === selectedMonth);
+    function getSortedReceipts() {
+      return [...receipts].sort((a, b) => {
+        if (a.date !== b.date) return b.date.localeCompare(a.date);
+        return (b.createdAt || 0) - (a.createdAt || 0);
+      });
     }
 
-    function getTripTagFilteredReceipts(list) {
-      if (selectedTripTag === "ALL") return list;
-      return list.filter((r) => (r.tripTag || "") === selectedTripTag);
-    }
+    function getFilteredReceipts({ ignoreScope = false, ignorePayment = false } = {}) {
+      const q = searchQuery.trim().toLowerCase();
+      return getSortedReceipts().filter((r) => {
+        if (selectedMonth !== "ALL" && !r.date.startsWith(selectedMonth)) return false;
+        if (!ignoreScope && selectedExpenseScope !== "ALL" && r.expenseScope !== selectedExpenseScope) return false;
+        if (!ignorePayment && selectedPaymentFilter !== "ALL" && r.paymentGroup !== selectedPaymentFilter) return false;
+        if (selectedTripTag !== "ALL" && (r.tripTag || "") !== selectedTripTag) return false;
+        if (selectedCategoryFilter !== "ALL" && r.category !== selectedCategoryFilter) return false;
 
-    function getBusinessReceiptsForSummary() {
-      const monthList = getTripTagFilteredReceipts(getMonthFilteredReceipts());
-      return monthList.filter((r) => r.expenseScope !== "PERSONAL");
-    }
-
-    function getListFilteredReceipts() {
-      let list = getTripTagFilteredReceipts(getMonthFilteredReceipts());
-
-      if (selectedScope !== "ALL") {
-        list = list.filter((r) => r.expenseScope === selectedScope);
-      }
-      if (selectedPaymentFilter !== "ALL") {
-        list = list.filter((r) => r.paymentGroup === selectedPaymentFilter);
-      }
-      if (selectedCategoryFilter !== "ALL") {
-        list = list.filter((r) => r.category === selectedCategoryFilter);
-      }
-      if (searchQuery.trim()) {
-        const q = searchQuery.trim().toLowerCase();
-        list = list.filter((r) => {
-          return (
-            (r.store || "").toLowerCase().includes(q) ||
-            (r.memo || "").toLowerCase().includes(q) ||
-            (r.tripTag || "").toLowerCase().includes(q) ||
-            (r.invoiceNumber || "").toLowerCase().includes(q) ||
-            (r.category || "").toLowerCase().includes(q)
-          );
-        });
-      }
-      return list;
-    }
-
-    function getExportTargetReceipts() {
-      let list = getBusinessReceiptsForSummary();
-      if (exportPaymentScope !== "ALL") {
-        list = list.filter((r) => r.paymentGroup === exportPaymentScope);
-      }
-      return list;
+        if (q) {
+          const hay = [r.store, r.memo, r.tripTag, r.invoiceNumber, r.category, r.paymentMethod]
+            .join(" ")
+            .toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
     }
 
     function findDuplicateReceipts(date, amount, excludeId = "") {
-      const numAmount = Math.round(Number(amount) || 0);
-      if (!date || numAmount <= 0) return [];
+      const targetAmt = Math.round(Number(amount) || 0);
+      if (!date || targetAmt <= 0) return [];
       return receipts.filter(
-        (r) => r.id !== excludeId && r.date === date && Math.round(Number(r.amount) || 0) === numAmount
+        (r) => r.id !== excludeId && r.date === date && Math.round(Number(r.amount) || 0) === targetAmt
       );
     }
 
     // =========================================================================
-    // 8. 画面描画（サマリー・一覧・集計・タグ・月ピル）
+    // 9. UIレンダリング（月別・タグ・サマリー・一覧・集計）
     // =========================================================================
-    function initCategorySelects() {
-      el.categoryFilter.innerHTML = `<option value="ALL">すべての勘定科目</option>` +
-        CATEGORIES.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
-      el.fieldCategory.innerHTML = CATEGORIES.map(
-        (c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`
-      ).join("");
-    }
-
     function renderMonthPills() {
-      const counts = {};
-      for (const r of receipts) {
-        const ym = getMonthKey(r.date);
-        counts[ym] = (counts[ym] || 0) + 1;
-      }
-      const months = Object.keys(counts).sort((a, b) => b.localeCompare(a));
-      if (selectedMonth !== "ALL" && !counts[selectedMonth]) {
-        selectedMonth = "ALL";
-      }
+      const months = Array.from(new Set(receipts.map((r) => r.date.slice(0, 7)).filter(Boolean))).sort().reverse();
+      const items = [{ key: "ALL", label: "すべて" }, ...months.map((m) => ({ key: m, label: m.replace("-", "/") }))];
 
-      const pills = [
-        { key: "ALL", label: `すべて (${receipts.length})` },
-        ...months.map((m) => ({ key: m, label: `${formatMonthLabel(m)} (${counts[m]})` }))
-      ];
-
-      el.monthPills.innerHTML = pills
-        .map((p) => {
-          const active = p.key === selectedMonth;
-          return `<button type="button" data-month="${escapeHtml(p.key)}"
-            class="month-pill shrink-0 px-3 py-1.5 rounded-full text-xs font-bold transition ${
+      el.monthPills.innerHTML = items
+        .map((m) => {
+          const active = selectedMonth === m.key;
+          return `<button type="button" data-month="${escapeHtml(m.key)}"
+            class="month-pill shrink-0 px-3 py-1.5 rounded-full text-xs font-extrabold transition ${
               active
                 ? "bg-forest-800 text-white shadow-2xs"
                 : "bg-surface text-slate-600 border border-borderWarm hover:bg-forest-50"
-            }">${escapeHtml(p.label)}</button>`;
+            }">${escapeHtml(m.label)}</button>`;
         })
         .join("");
+
+      el.monthPills.querySelectorAll(".month-pill").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          selectedMonth = btn.dataset.month;
+          refreshAllViews();
+        });
+      });
     }
 
-    function renderTripTagFilterBar() {
-      const monthList = getMonthFilteredReceipts();
-      const tagCounts = {};
-      for (const r of monthList) {
-        const t = (r.tripTag || "").trim();
-        if (t) tagCounts[t] = (tagCounts[t] || 0) + 1;
-      }
-      const tags = Object.keys(tagCounts);
+    function renderTripTagFilter() {
+      const tags = Array.from(new Set(receipts.map((r) => (r.tripTag || "").trim()).filter(Boolean)));
       if (tags.length === 0) {
-        selectedTripTag = "ALL";
         el.tripTagFilterWrap.classList.add("hidden");
+        selectedTripTag = "ALL";
         return;
       }
-      if (selectedTripTag !== "ALL" && !tagCounts[selectedTripTag]) {
-        selectedTripTag = "ALL";
-      }
-
       el.tripTagFilterWrap.classList.remove("hidden");
-      const allBtn = `<button type="button" data-trip-tag="ALL"
-        class="trip-tag-pill shrink-0 px-2.5 py-1 rounded-full text-[11px] font-bold transition ${
-          selectedTripTag === "ALL"
-            ? "bg-sky-700 text-white"
-            : "bg-sky-50 text-sky-800 border border-sky-200 hover:bg-sky-100"
-        }">すべて</button>`;
-      const tagBtns = tags
-        .map((tag) => {
-          const icon = tag.includes("海外") ? "✈️" : "🏷️";
-          const active = selectedTripTag === tag;
-          return `<button type="button" data-trip-tag="${escapeHtml(tag)}"
-            class="trip-tag-pill shrink-0 px-2.5 py-1 rounded-full text-[11px] font-bold transition ${
+      const all = ["ALL", ...tags];
+      el.tripTagPills.innerHTML = all
+        .map((t) => {
+          const active = selectedTripTag === t;
+          const label = t === "ALL" ? "すべて" : `#${t}`;
+          return `<button type="button" data-tag="${escapeHtml(t)}"
+            class="trip-pill shrink-0 px-2.5 py-1 rounded-full text-[11px] font-bold transition ${
               active
                 ? "bg-sky-700 text-white"
-                : "bg-sky-50 text-sky-800 border border-sky-200 hover:bg-sky-100"
-            }">${icon} ${escapeHtml(tag)} (${tagCounts[tag]})</button>`;
+                : "bg-canvas text-slate-700 border border-borderWarm hover:bg-sky-50"
+            }">${escapeHtml(label)}</button>`;
         })
         .join("");
-      el.tripTagPills.innerHTML = allBtn + tagBtns;
+
+      el.tripTagPills.querySelectorAll(".trip-pill").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          selectedTripTag = btn.dataset.tag;
+          refreshAllViews();
+        });
+      });
     }
 
-    function renderSummary() {
-      const target = getBusinessReceiptsForSummary();
+    function renderSummaryCard() {
+      const periodItems = getSortedReceipts().filter((r) => {
+        if (selectedMonth !== "ALL" && !r.date.startsWith(selectedMonth)) return false;
+        if (selectedTripTag !== "ALL" && (r.tripTag || "") !== selectedTripTag) return false;
+        return r.expenseScope !== "PERSONAL";
+      });
+
+      const periodName = selectedMonth === "ALL" ? "すべての期間" : selectedMonth.replace("-", "年") + "月";
+      el.summaryPeriodLabel.textContent = `${periodName} の合計（税込・個人除外）`;
+
       let total = 0;
+      let invCount = 0;
       let cardSum = 0, cardCnt = 0;
       let cashSum = 0, cashCnt = 0;
       let taxSum = 0, taxCnt = 0;
-      let invoiceCnt = 0;
 
-      for (const r of target) {
-        total += r.amount;
-        if (r.paymentGroup === "CARD") { cardSum += r.amount; cardCnt++; }
-        else if (r.paymentGroup === "TAX") { taxSum += r.amount; taxCnt++; }
-        else { cashSum += r.amount; cashCnt++; }
-        if (/^T\d{13}$/.test(r.invoiceNumber || "")) invoiceCnt++;
+      for (const r of periodItems) {
+        const amt = Number(r.amount) || 0;
+        total += amt;
+        if (r.invoiceNumber) invCount++;
+        if (r.paymentGroup === "CARD") {
+          cardSum += amt;
+          cardCnt++;
+        } else if (r.paymentGroup === "TAX") {
+          taxSum += amt;
+          taxCnt++;
+        } else {
+          cashSum += amt;
+          cashCnt++;
+        }
       }
 
-      const tagSuffix = selectedTripTag !== "ALL"
-        ? `・${selectedTripTag.includes("海外") ? "✈️" : "🏷️"}${selectedTripTag}`
-        : "";
-      el.summaryPeriodLabel.textContent = `${formatMonthLabel(selectedMonth)}${tagSuffix} の合計（税込・個人除外）`;
       el.summaryTotalAmount.textContent = formatYen(total);
-      el.summaryTotalCount.textContent = `${target.length}件`;
-      el.summaryInvoiceCount.textContent = `インボイス済: ${invoiceCnt} / ${target.length}件`;
-      el.summaryCardAmount.textContent = formatYen(cardSum);
+      el.summaryTotalCount.textContent = `${periodItems.length}件`;
+      el.summaryInvoiceCount.textContent = `インボイス済: ${invCount} / ${periodItems.length}件`;
       el.summaryCardCount.textContent = `${cardCnt}件`;
-      el.summaryCashAmount.textContent = formatYen(cashSum);
+      el.summaryCardAmount.textContent = formatYen(cardSum);
       el.summaryCashCount.textContent = `${cashCnt}件`;
-      el.summaryTaxAmount.textContent = formatYen(taxSum);
+      el.summaryCashAmount.textContent = formatYen(cashSum);
       el.summaryTaxCount.textContent = `${taxCnt}件`;
+      el.summaryTaxAmount.textContent = formatYen(taxSum);
+    }
+
+    function cycleScopeValue(current) {
+      if (current === "BUSINESS") return "UNCLASSIFIED";
+      if (current === "UNCLASSIFIED") return "PERSONAL";
+      return "BUSINESS";
+    }
+
+    async function handleQuickCycleScope(id) {
+      const idx = receipts.findIndex((r) => r.id === id);
+      if (idx === -1) return;
+      const nextScope = cycleScopeValue(receipts[idx].expenseScope);
+      receipts[idx] = { ...receipts[idx], expenseScope: nextScope, updatedAt: Date.now() };
+      await saveReceiptToDB(receipts[idx]);
+      showToast(`仕分けを「${SCOPE_META[nextScope].label}」に変更しました`);
+      refreshAllViews();
     }
 
     function renderReceiptList() {
-      const list = getListFilteredReceipts();
+      const items = getFilteredReceipts();
       el.autosaveCountBadge.textContent = `${receipts.length}件保存中`;
 
-      if (list.length === 0) {
+      if (items.length === 0) {
         el.emptyState.classList.remove("hidden");
-        el.receiptCardsContainer.innerHTML = "";
-        el.receiptTableBody.innerHTML = "";
-        el.receiptTableContainer.classList.add("hidden");
+        el.cardsContainer.innerHTML = "";
+        el.tableContainer.classList.add("hidden");
         return;
       }
 
       el.emptyState.classList.add("hidden");
 
-      if (listViewMode === "table") {
-        el.receiptCardsContainer.classList.add("hidden");
-        el.receiptTableContainer.classList.remove("hidden");
-        el.receiptTableBody.innerHTML = list
+      if (listViewMode === "card") {
+        el.tableContainer.classList.add("hidden");
+        el.cardsContainer.classList.remove("hidden");
+        el.cardsContainer.innerHTML = items
           .map((r) => {
-            const scopeMeta = getScopeMeta(r.expenseScope);
-            const hasInv = /^T\d{13}$/.test(r.invoiceNumber || "");
-            const dimmed = r.expenseScope === "PERSONAL" ? "opacity-60" : "";
-            return `<tr class="hover:bg-canvas/70 transition ${dimmed}">
-              <td class="py-2.5 pl-4 pr-2">
-                <button type="button" data-action="toggle-scope" data-id="${escapeHtml(r.id)}"
-                  class="px-2 py-1 rounded-lg border text-[11px] font-bold whitespace-nowrap ${scopeMeta.badgeClass}">
-                  ${scopeMeta.label}
-                </button>
-              </td>
-              <td class="py-2.5 px-2">
-                ${
-                  r.imageDataUrl
-                    ? `<button type="button" data-action="zoom" data-id="${escapeHtml(r.id)}" class="w-9 h-11 rounded-lg overflow-hidden border border-borderWarm block">
-                        <img src="${r.imageDataUrl}" alt="" class="w-full h-full object-cover" />
-                      </button>`
-                    : `<span class="text-[10px] text-slate-400">なし</span>`
-                }
-              </td>
-              <td class="py-2.5 px-3 text-xs font-mono text-slate-600 whitespace-nowrap">${escapeHtml(r.date)}</td>
-              <td class="py-2.5 px-3 min-w-[160px]">
-                <p class="text-xs font-extrabold text-slate-900">${escapeHtml(r.store || "店名未入力")}</p>
-                ${r.memo ? `<p class="text-[11px] text-slate-500 truncate max-w-[220px]">${escapeHtml(r.memo)}</p>` : ""}
-                ${r.tripTag ? `<span class="inline-block mt-0.5 px-1.5 py-0.5 rounded bg-sky-50 text-sky-800 text-[10px] font-bold">${r.tripTag.includes("海外") ? "✈️" : "🏷️"} ${escapeHtml(r.tripTag)}</span>` : ""}
-              </td>
-              <td class="py-2.5 px-3 whitespace-nowrap">
-                <span class="px-2 py-0.5 rounded-md text-[11px] font-bold ${getGroupBadgeClass(r.paymentGroup)}">${getGroupLabel(r.paymentGroup)}</span>
-              </td>
-              <td class="py-2.5 px-3 text-xs font-semibold text-slate-700 whitespace-nowrap">${escapeHtml(r.category)}</td>
-              <td class="py-2.5 px-3 text-[11px] text-slate-600 whitespace-nowrap">${escapeHtml(r.paymentMethod)} / ${escapeHtml(r.taxRate)}</td>
-              <td class="py-2.5 px-3 text-[11px] font-mono whitespace-nowrap">${hasInv ? `<span class="text-forest-700 font-bold">適格</span>` : `<span class="text-slate-400">-</span>`}</td>
-              <td class="py-2.5 px-3 text-right text-sm font-extrabold text-slate-900 whitespace-nowrap">${formatYen(r.amount)}</td>
-              <td class="py-2.5 pl-2 pr-4 text-center whitespace-nowrap">
-                <button type="button" data-action="edit" data-id="${escapeHtml(r.id)}"
-                  class="px-2.5 py-1.5 rounded-lg bg-canvas hover:bg-forest-50 border border-borderWarm text-xs font-bold text-slate-700">編集</button>
-              </td>
-            </tr>`;
-          })
-          .join("");
-      } else {
-        el.receiptTableContainer.classList.add("hidden");
-        el.receiptCardsContainer.classList.remove("hidden");
-        el.receiptCardsContainer.innerHTML = list
-          .map((r) => {
-            const scopeMeta = getScopeMeta(r.expenseScope);
-            const hasInv = /^T\d{13}$/.test(r.invoiceNumber || "");
-            const dimmed = r.expenseScope === "PERSONAL" ? "opacity-65 bg-slate-50/70" : "bg-surface";
-            return `<article class="rounded-2xl border border-borderWarm p-3.5 shadow-2xs transition hover:border-forest-600/40 ${dimmed}">
-              <div class="flex items-start gap-3">
-                ${
-                  r.imageDataUrl
-                    ? `<button type="button" data-action="zoom" data-id="${escapeHtml(r.id)}" class="w-14 h-18 rounded-xl overflow-hidden border border-borderWarm shrink-0 bg-canvas">
-                        <img src="${r.imageDataUrl}" alt="レシート" class="w-full h-full object-cover" />
-                      </button>`
-                    : `<div class="w-14 h-18 rounded-xl border border-dashed border-borderWarm shrink-0 bg-canvas flex items-center justify-center text-[10px] font-bold text-slate-400">伝票</div>`
-                }
-                <div class="flex-1 min-w-0">
-                  <div class="flex items-center justify-between gap-2">
-                    <span class="text-[11px] font-mono font-semibold text-slate-500">${escapeHtml(r.date)}</span>
-                    <button type="button" data-action="toggle-scope" data-id="${escapeHtml(r.id)}"
-                      class="px-2.5 py-1 rounded-full border text-[11px] font-extrabold transition ${scopeMeta.badgeClass}">
-                      ${scopeMeta.label}
-                    </button>
-                  </div>
-                  <div class="mt-1 flex items-baseline justify-between gap-2 cursor-pointer" data-action="edit" data-id="${escapeHtml(r.id)}">
-                    <h3 class="text-sm font-extrabold text-slate-900 truncate">${escapeHtml(r.store || "店名未入力")}</h3>
-                    <p class="text-base font-extrabold text-slate-900 shrink-0">${formatYen(r.amount)}</p>
-                  </div>
-                  ${r.memo ? `<p class="text-xs text-slate-500 truncate mt-0.5 cursor-pointer" data-action="edit" data-id="${escapeHtml(r.id)}">${escapeHtml(r.memo)}</p>` : ""}
-                  <div class="mt-2 flex flex-wrap items-center gap-1.5 cursor-pointer" data-action="edit" data-id="${escapeHtml(r.id)}">
-                    <span class="px-2 py-0.5 rounded-md text-[10px] font-bold ${getGroupBadgeClass(r.paymentGroup)}">${getGroupLabel(r.paymentGroup)}</span>
-                    <span class="px-2 py-0.5 rounded-md bg-canvas text-slate-700 text-[10px] font-bold">${escapeHtml(r.category)}</span>
-                    <span class="px-2 py-0.5 rounded-md bg-canvas text-slate-600 text-[10px] font-semibold">${escapeHtml(r.taxRate)}</span>
-                    ${hasInv ? `<span class="px-2 py-0.5 rounded-md bg-forest-50 text-forest-800 text-[10px] font-bold">適格</span>` : ""}
-                    ${r.tripTag ? `<span class="px-2 py-0.5 rounded-md bg-sky-50 text-sky-800 text-[10px] font-bold">${r.tripTag.includes("海外") ? "✈️" : "🏷️"} ${escapeHtml(r.tripTag)}</span>` : ""}
-                  </div>
+            const scopeInfo = SCOPE_META[r.expenseScope] || SCOPE_META.BUSINESS;
+            const isPersonal = r.expenseScope === "PERSONAL";
+            const groupBadge = r.paymentGroup === "CARD"
+              ? "bg-indigo-50 text-indigo-800"
+              : r.paymentGroup === "TAX"
+                ? "bg-amber-50 text-amber-800"
+                : "bg-emerald-50 text-emerald-800";
+
+            const thumbHtml = r.imageDataUrl
+              ? `<button type="button" data-zoom-id="${escapeHtml(r.id)}" class="btn-card-zoom w-14 h-16 rounded-xl overflow-hidden border border-borderWarm bg-canvas shrink-0">
+                  <img src="${escapeHtml(r.imageDataUrl)}" alt="レシート" class="w-full h-full object-cover" />
+                </button>`
+              : `<div class="w-14 h-16 rounded-xl border border-dashed border-borderWarm bg-canvas/70 flex items-center justify-center text-[10px] font-bold text-slate-400 shrink-0">なし</div>`;
+
+            return `<article class="rounded-2xl bg-surface border border-borderWarm p-3.5 shadow-2xs flex items-center gap-3 ${isPersonal ? "opacity-65" : ""}">
+              ${thumbHtml}
+              <div class="flex-1 min-w-0 space-y-1.5 cursor-pointer btn-edit-receipt" data-id="${escapeHtml(r.id)}">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-[11px] font-bold text-slate-500">${escapeHtml(r.date.replace(/-/g, "/"))}</span>
+                  <button type="button" data-scope-id="${escapeHtml(r.id)}"
+                    class="btn-cycle-scope px-2 py-0.5 rounded-full border text-[10px] font-extrabold ${scopeInfo.badgeClass}">
+                    ${escapeHtml(scopeInfo.label)}
+                  </button>
                 </div>
+                <div class="flex items-baseline justify-between gap-2">
+                  <h3 class="text-sm font-extrabold text-slate-900 truncate">${escapeHtml(r.store || "（店名未入力）")}</h3>
+                  <p class="text-base font-extrabold text-slate-900 shrink-0">${formatYen(r.amount)}</p>
+                </div>
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <span class="px-2 py-0.5 rounded-md text-[10px] font-bold ${groupBadge}">${escapeHtml(GROUP_LABELS[r.paymentGroup] || "現金・QR")}</span>
+                  <span class="px-2 py-0.5 rounded-md bg-canvas text-slate-700 text-[10px] font-bold">${escapeHtml(r.category)}</span>
+                  <span class="px-1.5 py-0.5 rounded-md bg-canvas text-slate-500 text-[10px] font-semibold">${escapeHtml(r.taxRate)}</span>
+                  ${r.invoiceNumber ? `<span class="px-1.5 py-0.5 rounded-md bg-forest-50 text-forest-800 text-[10px] font-bold">適格</span>` : ""}
+                  ${r.tripTag ? `<span class="px-1.5 py-0.5 rounded-md bg-sky-50 text-sky-800 text-[10px] font-bold">#${escapeHtml(r.tripTag)}</span>` : ""}
+                </div>
+                ${r.memo ? `<p class="text-[11px] text-slate-500 truncate">${escapeHtml(r.memo)}</p>` : ""}
               </div>
             </article>`;
           })
           .join("");
+      } else {
+        el.cardsContainer.classList.add("hidden");
+        el.tableContainer.classList.remove("hidden");
+        el.tableBody.innerHTML = items
+          .map((r) => {
+            const scopeInfo = SCOPE_META[r.expenseScope] || SCOPE_META.BUSINESS;
+            const thumb = r.imageDataUrl
+              ? `<button type="button" data-zoom-id="${escapeHtml(r.id)}" class="btn-card-zoom w-9 h-11 rounded-lg overflow-hidden border border-borderWarm block">
+                  <img src="${escapeHtml(r.imageDataUrl)}" alt="画像" class="w-full h-full object-cover" />
+                </button>`
+              : `<span class="text-[11px] text-slate-400">-</span>`;
+
+            return `<tr class="hover:bg-canvas/50 transition">
+              <td class="py-2.5 pl-4 pr-2">
+                <button type="button" data-scope-id="${escapeHtml(r.id)}" class="btn-cycle-scope px-2 py-0.5 rounded-full border text-[10px] font-extrabold ${scopeInfo.badgeClass}">
+                  ${escapeHtml(scopeInfo.label)}
+                </button>
+              </td>
+              <td class="py-2.5 px-2">${thumb}</td>
+              <td class="py-2.5 px-3 text-xs font-semibold text-slate-700 whitespace-nowrap">${escapeHtml(r.date)}</td>
+              <td class="py-2.5 px-3">
+                <p class="text-xs font-extrabold text-slate-900">${escapeHtml(r.store || "（店名未入力）")}</p>
+                ${r.memo ? `<p class="text-[11px] text-slate-500">${escapeHtml(r.memo)}</p>` : ""}
+              </td>
+              <td class="py-2.5 px-3 text-xs font-bold text-slate-700 whitespace-nowrap">${escapeHtml(GROUP_LABELS[r.paymentGroup])}</td>
+              <td class="py-2.5 px-3 text-xs font-bold text-slate-700 whitespace-nowrap">${escapeHtml(r.category)}</td>
+              <td class="py-2.5 px-3 text-xs text-slate-600 whitespace-nowrap">${escapeHtml(r.paymentMethod)} / ${escapeHtml(r.taxRate)}</td>
+              <td class="py-2.5 px-3 text-[11px] font-mono text-slate-600 whitespace-nowrap">${escapeHtml(r.invoiceNumber || "-")}</td>
+              <td class="py-2.5 px-3 text-xs font-extrabold text-slate-900 text-right whitespace-nowrap">${formatYen(r.amount)}</td>
+              <td class="py-2.5 pl-2 pr-4 text-center whitespace-nowrap">
+                <button type="button" data-id="${escapeHtml(r.id)}" class="btn-edit-receipt px-2.5 py-1 rounded-lg bg-forest-50 hover:bg-forest-100 text-forest-900 text-xs font-bold">編集</button>
+              </td>
+            </tr>`;
+          })
+          .join("");
       }
+
+      document.querySelectorAll(".btn-cycle-scope").forEach((btn) => {
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          handleQuickCycleScope(btn.dataset.scopeId);
+        });
+      });
+
+      document.querySelectorAll(".btn-card-zoom").forEach((btn) => {
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const item = receipts.find((r) => r.id === btn.dataset.zoomId);
+          if (item && item.imageDataUrl) openZoomModal(item.imageDataUrl);
+        });
+      });
+
+      document.querySelectorAll(".btn-edit-receipt").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const item = receipts.find((r) => r.id === btn.dataset.id);
+          if (item) openEditorModal(item);
+        });
+      });
     }
 
     function renderAnalytics() {
-      const target = getBusinessReceiptsForSummary();
-      const grandTotal = target.reduce((acc, r) => acc + r.amount, 0) || 1;
+      const items = getSortedReceipts().filter((r) => {
+        if (selectedMonth !== "ALL" && !r.date.startsWith(selectedMonth)) return false;
+        return r.expenseScope !== "PERSONAL";
+      });
 
-      const groups = [
-        { key: "CARD", label: "カード", color: "bg-sky-600" },
-        { key: "CASH_QR", label: "現金・PayPay", color: "bg-forest-700" },
-        { key: "TAX", label: "税金関係", color: "bg-amber-500" }
-      ];
+      const grandTotal = items.reduce((acc, r) => acc + (Number(r.amount) || 0), 0) || 1;
+
+      const groups = ["CARD", "CASH_QR", "TAX"];
       el.analyticsPaymentList.innerHTML = groups
         .map((g) => {
-          const items = target.filter((r) => r.paymentGroup === g.key);
-          const sum = items.reduce((a, r) => a + r.amount, 0);
+          const sum = items.filter((r) => r.paymentGroup === g).reduce((a, b) => a + (Number(b.amount) || 0), 0);
           const pct = Math.round((sum / grandTotal) * 100);
           return `<div class="space-y-1">
             <div class="flex items-center justify-between text-xs font-bold">
-              <span class="text-slate-700">${g.label}（${items.length}件）</span>
+              <span class="text-slate-700">${escapeHtml(GROUP_LABELS[g])}</span>
               <span class="text-slate-900">${formatYen(sum)}（${pct}%）</span>
             </div>
             <div class="h-2.5 rounded-full bg-canvas overflow-hidden">
-              <div class="h-full rounded-full ${g.color}" style="width: ${sum > 0 ? Math.max(3, pct) : 0}%"></div>
+              <div class="h-full rounded-full bg-forest-800" style="width: ${pct}%"></div>
             </div>
           </div>`;
         })
         .join("");
 
-      const catTotals = {};
-      for (const r of target) {
-        catTotals[r.category] = (catTotals[r.category] || 0) + r.amount;
-      }
-      const sortedCats = Object.entries(catTotals).sort((a, b) => b[1] - a[1]);
-      if (sortedCats.length === 0) {
-        el.analyticsCategoryList.innerHTML = `<p class="text-xs text-slate-400">対象データがありません</p>`;
-      } else {
-        el.analyticsCategoryList.innerHTML = sortedCats
-          .map(([cat, sum]) => {
-            const pct = Math.round((sum / grandTotal) * 100);
-            return `<div class="space-y-1">
-              <div class="flex items-center justify-between text-xs font-bold">
-                <span class="text-slate-700">${escapeHtml(cat)}</span>
-                <span class="text-slate-900">${formatYen(sum)}（${pct}%）</span>
-              </div>
-              <div class="h-2 rounded-full bg-canvas overflow-hidden">
-                <div class="h-full rounded-full bg-forest-700" style="width: ${Math.max(3, pct)}%"></div>
-              </div>
-            </div>`;
-          })
-          .join("");
-      }
+      const catTotals = CATEGORIES.map((c) => ({
+        category: c,
+        sum: items.filter((r) => r.category === c).reduce((a, b) => a + (Number(b.amount) || 0), 0)
+      }))
+        .filter((x) => x.sum > 0)
+        .sort((a, b) => b.sum - a.sum);
 
-      const taxRates = ["10%", "8%", "混在", "非課税"];
-      el.analyticsTaxGrid.innerHTML = taxRates
+      el.analyticsCategoryList.innerHTML = catTotals.length
+        ? catTotals
+            .map((c) => {
+              const pct = Math.round((c.sum / grandTotal) * 100);
+              return `<div class="space-y-1">
+                <div class="flex items-center justify-between text-xs font-bold">
+                  <span class="text-slate-700">${escapeHtml(c.category)}</span>
+                  <span class="text-slate-900">${formatYen(c.sum)}（${pct}%）</span>
+                </div>
+                <div class="h-2 rounded-full bg-canvas overflow-hidden">
+                  <div class="h-full rounded-full bg-forest-600" style="width: ${pct}%"></div>
+                </div>
+              </div>`;
+            })
+            .join("")
+        : `<p class="text-xs text-slate-400">集計対象のデータがありません</p>`;
+
+      const rates = ["10%", "8%", "混在", "非課税"];
+      el.analyticsTaxGrid.innerHTML = rates
         .map((rate) => {
-          const items = target.filter((r) => r.taxRate === rate);
-          const sum = items.reduce((a, r) => a + r.amount, 0);
+          const sum = items.filter((r) => r.taxRate === rate).reduce((a, b) => a + (Number(b.amount) || 0), 0);
           return `<div class="rounded-2xl bg-canvas border border-borderWarm p-3">
-            <p class="text-[11px] font-bold text-slate-500">${rate}（${items.length}件）</p>
+            <p class="text-[11px] font-bold text-slate-500">${escapeHtml(rate)}</p>
             <p class="text-sm font-extrabold text-slate-900 mt-1">${formatYen(sum)}</p>
           </div>`;
         })
         .join("");
     }
 
-    function renderAll() {
+    function refreshAllViews() {
       renderMonthPills();
-      renderTripTagFilterBar();
-      renderSummary();
+      renderTripTagFilter();
+      renderSummaryCard();
       renderReceiptList();
       renderAnalytics();
     }
 
     // =========================================================================
-    // 9. エディタモーダル・下書き保存・重複検知
+    // 10. エディタモーダル・重複検知・下書き自動保存・まとめ撮りモーダル
     // =========================================================================
     function updateEditorScopeButtons(scope) {
       el.fieldExpenseScope.value = scope;
-      el.expenseScopeSelector.querySelectorAll(".editor-scope-btn").forEach((btn) => {
+      document.querySelectorAll(".editor-scope-btn").forEach((btn) => {
         const active = btn.dataset.scope === scope;
-        btn.className = `editor-scope-btn min-h-[42px] rounded-xl text-xs transition ${
-          active
-            ? "border-2 border-forest-800 bg-forest-50 font-extrabold text-forest-900"
-            : "border border-borderWarm bg-canvas font-bold text-slate-600"
-        }`;
+        btn.className = active
+          ? "editor-scope-btn min-h-[42px] rounded-xl border-2 border-forest-800 bg-forest-50 text-xs font-extrabold text-forest-900 transition"
+          : "editor-scope-btn min-h-[42px] rounded-xl border border-borderWarm bg-canvas text-xs font-bold text-slate-600 transition";
       });
     }
 
     function updatePaymentGroupButtons(group) {
       el.fieldPaymentGroup.value = group;
-      el.paymentGroupSelector.querySelectorAll(".group-btn").forEach((btn) => {
+      document.querySelectorAll(".group-btn").forEach((btn) => {
         const active = btn.dataset.group === group;
-        btn.className = `group-btn min-h-[44px] rounded-xl text-xs transition ${
-          active
-            ? "border-2 border-forest-800 bg-forest-50 font-extrabold text-forest-900"
-            : "border border-borderWarm bg-canvas font-bold text-slate-700"
-        }`;
+        btn.className = active
+          ? "group-btn min-h-[44px] rounded-xl border-2 border-forest-800 bg-forest-50 text-xs font-extrabold text-forest-900 transition"
+          : "group-btn min-h-[44px] rounded-xl border border-borderWarm bg-canvas text-xs font-bold text-slate-700 transition";
       });
     }
 
-    function setEditorImage(storageDataUrl, ocrDataUrl = "") {
-      currentEditorImageDataUrl = storageDataUrl || "";
-      currentEditorOcrImageDataUrl = ocrDataUrl || storageDataUrl || "";
-      if (currentEditorImageDataUrl) {
-        el.editorImagePreview.src = currentEditorImageDataUrl;
+    function setEditorImage(ocrUrl, storageUrl) {
+      currentEditorOcrImage = ocrUrl || "";
+      currentEditorStorageImage = storageUrl || ocrUrl || "";
+      if (currentEditorStorageImage) {
+        el.editorImagePreview.src = currentEditorStorageImage;
         el.editorImagePreview.classList.remove("hidden");
         el.editorImagePlaceholder.classList.add("hidden");
         el.btnRescanAi.classList.remove("hidden");
@@ -2012,29 +1812,12 @@
 
     function showAiError(msg) {
       if (!msg) {
-        el.aiErrorDetail.textContent = "";
         el.aiErrorDetail.classList.add("hidden");
+        el.aiErrorDetail.textContent = "";
       } else {
         el.aiErrorDetail.textContent = msg;
         el.aiErrorDetail.classList.remove("hidden");
       }
-    }
-
-    function renderTripTagSuggestions() {
-      const usedTags = new Set(["海外"]);
-      for (const r of receipts) {
-        if (r.tripTag) usedTags.add(r.tripTag);
-      }
-      el.tripTagSuggestions.innerHTML = Array.from(usedTags)
-        .slice(0, 10)
-        .map((tag) => {
-          const icon = tag.includes("海外") ? "✈️" : "🏷️";
-          return `<button type="button" data-suggest-tag="${escapeHtml(tag)}"
-            class="trip-suggest-btn shrink-0 px-2.5 py-1 rounded-full bg-sky-50 hover:bg-sky-100 border border-sky-200 text-[11px] font-bold text-sky-900 transition">
-            ${icon} ${escapeHtml(tag)}
-          </button>`;
-        })
-        .join("");
     }
 
     function checkAndRenderEditorDuplicates() {
@@ -2046,110 +1829,55 @@
       }
       el.duplicateWarningBox.classList.remove("hidden");
       el.duplicateWarningList.innerHTML = dups
-        .map(
-          (d) => `<div class="rounded-xl bg-white/90 border border-rose-200 p-2 flex items-center gap-2.5">
-            ${
-              d.imageDataUrl
-                ? `<img src="${d.imageDataUrl}" alt="" class="w-9 h-11 rounded-lg object-cover border border-borderWarm shrink-0" />`
-                : `<div class="w-9 h-11 rounded-lg bg-canvas flex items-center justify-center text-[9px] text-slate-400 shrink-0">なし</div>`
-            }
-            <div class="min-w-0 flex-1">
-              <p class="text-xs font-extrabold text-slate-900 truncate">${escapeHtml(d.store || "店名未入力")}</p>
+        .map((d) => {
+          return `<div class="rounded-xl bg-white border border-rose-200 px-3 py-2 flex items-center justify-between gap-2 text-xs">
+            <div class="min-w-0">
+              <p class="font-extrabold text-slate-900 truncate">${escapeHtml(d.store || "（店名未入力）")}</p>
               <p class="text-[11px] text-slate-500">${escapeHtml(d.date)} / ${formatYen(d.amount)} / ${escapeHtml(d.category)}</p>
             </div>
-          </div>`
-        )
+          </div>`;
+        })
         .join("");
     }
 
-    function saveDraftToLocalStorage() {
-      try {
-        const draft = {
-          date: el.fieldDate.value,
-          amount: el.fieldAmount.value,
-          store: el.fieldStore.value,
-          paymentGroup: el.fieldPaymentGroup.value,
-          paymentMethod: el.fieldPaymentMethod.value,
-          category: el.fieldCategory.value,
-          taxRate: el.fieldTaxRate.value,
-          invoiceNumber: el.fieldInvoice.value,
-          memo: el.fieldMemo.value,
-          tripTag: el.fieldTripTag.value,
-          expenseScope: el.fieldExpenseScope.value,
-          savedAt: Date.now()
-        };
-        if (draft.store || draft.amount || draft.memo) {
-          localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(draft));
-        }
-      } catch {
-        // ignore
-      }
+    function renderTripTagSuggestions() {
+      const existing = Array.from(new Set(["海外", ...receipts.map((r) => (r.tripTag || "").trim()).filter(Boolean)])).slice(0, 8);
+      el.tripTagSuggestions.innerHTML = existing
+        .map((t) => `<button type="button" data-val="${escapeHtml(t)}" class="tag-suggest-btn shrink-0 px-2.5 py-1 rounded-full bg-canvas hover:bg-sky-50 border border-borderWarm text-[11px] font-bold text-slate-600">+ ${escapeHtml(t)}</button>`)
+        .join("");
+
+      el.tripTagSuggestions.querySelectorAll(".tag-suggest-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          el.fieldTripTag.value = btn.dataset.val;
+          scheduleDraftSave();
+        });
+      });
     }
 
-    function clearDraft() {
-      try {
-        localStorage.removeItem(DRAFT_STORAGE_KEY);
-      } catch {
-        // ignore
-      }
-      el.draftBanner.classList.add("hidden");
-    }
-
-    function checkAndRenderDraftBanner() {
-      try {
-        const raw = localStorage.getItem(DRAFT_STORAGE_KEY);
-        if (!raw) {
-          el.draftBanner.classList.add("hidden");
-          return;
-        }
-        const d = JSON.parse(raw);
-        if (!d || (!d.store && !d.amount && !d.memo)) {
-          el.draftBanner.classList.add("hidden");
-          return;
-        }
-        el.draftBannerDetail.textContent = `${d.date || ""} ${d.store || "店名未入力"} ${d.amount ? formatYen(d.amount) : ""}`;
-        el.draftBanner.classList.remove("hidden");
-      } catch {
-        el.draftBanner.classList.add("hidden");
-      }
-    }
-
-    function openEditorModal(item = null) {
+    function openEditorModal(initial = null) {
       showAiError("");
       el.deleteConfirmBox.classList.add("hidden");
       renderTripTagSuggestions();
 
-      if (item && item.id) {
-        el.editorModalTitle.textContent = "レシートの編集";
-        el.fieldId.value = item.id;
-        el.fieldDate.value = item.date || getTodayISO();
-        el.fieldAmount.value = item.amount ?? "";
-        el.fieldStore.value = item.store || "";
-        updatePaymentGroupButtons(item.paymentGroup || "CASH_QR");
-        updateEditorScopeButtons(item.expenseScope || "BUSINESS");
-        el.fieldCategory.value = CATEGORIES.includes(item.category) ? item.category : "消耗品費";
-        el.fieldPaymentMethod.value = item.paymentMethod || "現金";
-        el.fieldTaxRate.value = item.taxRate || "10%";
-        el.fieldInvoice.value = item.invoiceNumber || "";
-        el.fieldMemo.value = item.memo || "";
-        el.fieldTripTag.value = item.tripTag || "";
-        setEditorImage(item.imageDataUrl || "");
+      const isEdit = Boolean(initial && initial.id);
+      el.editorModalTitle.textContent = isEdit ? "レシートの編集" : "レシートの登録";
+      el.fieldId.value = isEdit ? initial.id : "";
+      el.fieldDate.value = initial?.date ? normalizeDateString(initial.date) : getTodayISO();
+      el.fieldAmount.value = initial?.amount ? String(initial.amount) : "";
+      el.fieldStore.value = initial?.store || "";
+      updatePaymentGroupButtons(initial?.paymentGroup || "CASH_QR");
+      updateEditorScopeButtons(initial?.expenseScope || "BUSINESS");
+      el.fieldCategory.value = CATEGORIES.includes(initial?.category) ? initial.category : "消耗品費";
+      el.fieldPaymentMethod.value = initial?.paymentMethod || "現金";
+      el.fieldTaxRate.value = initial?.taxRate || "10%";
+      el.fieldInvoice.value = initial?.invoiceNumber || "";
+      el.fieldMemo.value = initial?.memo || "";
+      el.fieldTripTag.value = initial?.tripTag || "";
+      setEditorImage(initial?.imageDataUrl || "", initial?.imageDataUrl || "");
+
+      if (isEdit) {
         el.deleteSection.classList.remove("hidden");
       } else {
-        el.editorModalTitle.textContent = "レシートの登録";
-        el.fieldId.value = "";
-        el.fieldDate.value = (item && item.date) || getTodayISO();
-        el.fieldAmount.value = item && item.amount ? item.amount : "";
-        el.fieldStore.value = (item && item.store) || "";
-        updatePaymentGroupButtons((item && item.paymentGroup) || "CASH_QR");
-        updateEditorScopeButtons((item && item.expenseScope) || "BUSINESS");
-        el.fieldCategory.value = (item && CATEGORIES.includes(item.category) && item.category) || "消耗品費";
-        el.fieldPaymentMethod.value = (item && item.paymentMethod) || "現金";
-        el.fieldTaxRate.value = (item && item.taxRate) || "10%";
-        el.fieldInvoice.value = (item && item.invoiceNumber) || "";
-        el.fieldMemo.value = (item && item.memo) || "";
-        el.fieldTripTag.value = (item && item.tripTag) || "";
-        setEditorImage((item && item.imageDataUrl) || "");
         el.deleteSection.classList.add("hidden");
       }
 
@@ -2157,52 +1885,120 @@
       el.modalEditor.classList.remove("hidden");
     }
 
-    function closeEditorModal() {
+    function closeEditorModal(clearDraft = false) {
       el.modalEditor.classList.add("hidden");
-      showAiError("");
-      checkAndRenderDraftBanner();
-    }
-
-    function collectFormData() {
-      const existingId = el.fieldId.value;
-      const existing = existingId ? receipts.find((r) => r.id === existingId) : null;
-      return normalizeReceipt({
-        id: existingId || generateId(),
-        date: el.fieldDate.value || getTodayISO(),
-        amount: Number(el.fieldAmount.value) || 0,
-        store: el.fieldStore.value,
-        paymentGroup: el.fieldPaymentGroup.value,
-        paymentMethod: el.fieldPaymentMethod.value,
-        category: el.fieldCategory.value,
-        taxRate: el.fieldTaxRate.value,
-        invoiceNumber: el.fieldInvoice.value,
-        memo: el.fieldMemo.value,
-        tripTag: el.fieldTripTag.value,
-        expenseScope: el.fieldExpenseScope.value,
-        imageDataUrl: currentEditorImageDataUrl,
-        createdAt: existing ? existing.createdAt : Date.now(),
-        updatedAt: Date.now()
-      });
-    }
-
-    async function commitSaveReceipt(data) {
-      try {
-        await saveReceiptToDB(data);
-        clearDraft();
-        closeEditorModal();
-        renderAll();
-        showToast("レシートを保存しました");
-      } catch (err) {
-        showToast(`保存に失敗しました: ${err.message || err}`, "error");
+      if (clearDraft) {
+        localStorage.removeItem(DRAFT_STORAGE_KEY);
+        updateDraftBanner();
       }
     }
 
-    // =========================================================================
-    // 10. 複数枚まとめ撮り一括確認モーダル
-    // =========================================================================
-    function openBatchModal(items, storageImageUrl) {
-      currentBatchImageDataUrl = storageImageUrl;
-      currentBatchCandidates = items.map((item) => {
+    function scheduleDraftSave() {
+      if (el.fieldId.value) return;
+      clearTimeout(draftSaveTimer);
+      draftSaveTimer = setTimeout(() => {
+        const draft = {
+          date: el.fieldDate.value,
+          amount: el.fieldAmount.value,
+          store: el.fieldStore.value,
+          paymentGroup: el.fieldPaymentGroup.value,
+          expenseScope: el.fieldExpenseScope.value,
+          category: el.fieldCategory.value,
+          paymentMethod: el.fieldPaymentMethod.value,
+          taxRate: el.fieldTaxRate.value,
+          invoiceNumber: el.fieldInvoice.value,
+          memo: el.fieldMemo.value,
+          tripTag: el.fieldTripTag.value,
+          imageDataUrl: currentEditorStorageImage
+        };
+        if (draft.amount || draft.store || draft.memo || draft.imageDataUrl) {
+          try {
+            localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(draft));
+            updateDraftBanner();
+          } catch {
+            // ignore quota
+          }
+        }
+      }, 400);
+    }
+
+    function updateDraftBanner() {
+      const raw = localStorage.getItem(DRAFT_STORAGE_KEY);
+      if (!raw) {
+        el.draftBanner.classList.add("hidden");
+        return;
+      }
+      try {
+        const d = JSON.parse(raw);
+        el.draftBannerDetail.textContent = `${d.date || ""} / ${d.store || "（店名未入力）"} / ${d.amount ? formatYen(d.amount) : "金額未入力"}`;
+        el.draftBanner.classList.remove("hidden");
+      } catch {
+        el.draftBanner.classList.add("hidden");
+      }
+    }
+
+    function applyQuickPreset(preset) {
+      if (!el.fieldDate.value) el.fieldDate.value = getTodayISO();
+      updateEditorScopeButtons("BUSINESS");
+      updatePaymentGroupButtons("CASH_QR");
+      el.fieldInvoice.value = "";
+      if (preset === "train") {
+        el.fieldStore.value = "電車・バス交通費";
+        el.fieldCategory.value = "旅費交通費";
+        el.fieldPaymentMethod.value = "電子マネー";
+        el.fieldTaxRate.value = "10%";
+        el.fieldMemo.value = "移動交通費（ICカード利用・領収書なし）";
+      } else if (preset === "vending") {
+        el.fieldStore.value = "自動販売機";
+        el.fieldCategory.value = "会議費";
+        el.fieldPaymentMethod.value = "現金";
+        el.fieldTaxRate.value = "8%";
+        el.fieldMemo.value = "打ち合わせ用飲料（自販機・領収書なし）";
+      } else if (preset === "parking") {
+        el.fieldStore.value = "コインパーキング";
+        el.fieldCategory.value = "旅費交通費";
+        el.fieldPaymentMethod.value = "現金";
+        el.fieldTaxRate.value = "10%";
+        el.fieldMemo.value = "業務移動駐車場代";
+      } else if (preset === "split") {
+        el.fieldStore.value = "飲食店（割り勘負担分）";
+        el.fieldCategory.value = "接待交際費";
+        el.fieldPaymentMethod.value = "現金";
+        el.fieldTaxRate.value = "10%";
+        el.fieldMemo.value = "会食割り勘支払分（出金伝票）";
+      } else if (preset === "voucher") {
+        el.fieldMemo.value = (el.fieldMemo.value ? el.fieldMemo.value + " / " : "") + "出金伝票記録（レシートなし）";
+      }
+      scheduleDraftSave();
+      showToast("定番項目を入力しました。金額を入れて保存してください");
+    }
+
+    async function commitReceiptRecord(recordData) {
+      const storageImg = recordData.imageDataUrl
+        ? await compressDataUrl(recordData.imageDataUrl, STORAGE_IMAGE_MAX_DIM, STORAGE_IMAGE_QUALITY)
+        : "";
+      const finalRecord = normalizeReceiptRecord({
+        ...recordData,
+        imageDataUrl: storageImg,
+        updatedAt: Date.now()
+      });
+
+      const idx = receipts.findIndex((r) => r.id === finalRecord.id);
+      if (idx !== -1) {
+        receipts[idx] = finalRecord;
+      } else {
+        receipts.unshift(finalRecord);
+      }
+
+      await saveReceiptToDB(finalRecord);
+      closeEditorModal(true);
+      refreshAllViews();
+      showToast("レシートを保存しました！");
+    }
+
+    function openBatchModal(items, imageUrl) {
+      currentBatchImage = imageUrl;
+      currentBatchItems = items.map((item) => {
         const dups = findDuplicateReceipts(item.date, item.amount);
         return {
           ...item,
@@ -2211,49 +2007,97 @@
         };
       });
 
-      el.batchModalTitle.textContent = `${currentBatchCandidates.length}枚のレシートを検出しました`;
-      el.batchImagePreview.src = storageImageUrl;
+      el.batchModalTitle.textContent = `${currentBatchItems.length}枚のレシートを一括検出`;
+      el.batchImagePreview.src = imageUrl;
       renderBatchItems();
       el.modalBatch.classList.remove("hidden");
     }
 
     function renderBatchItems() {
-      el.batchItemsContainer.innerHTML = currentBatchCandidates
-        .map((c, idx) => {
-          const scopeMeta = getScopeMeta(c.expenseScope);
-          return `<div class="rounded-2xl border ${c.selected ? "border-forest-600/50 bg-surface" : "border-borderWarm bg-canvas/70 opacity-70"} p-3 space-y-2">
-            <div class="flex items-start gap-2.5">
-              <input type="checkbox" data-batch-check="${idx}" ${c.selected ? "checked" : ""}
-                class="mt-1 w-5 h-5 accent-forest-800 rounded shrink-0" />
-              <div class="flex-1 min-w-0">
-                <div class="flex items-center justify-between gap-2">
-                  <span class="text-xs font-mono text-slate-500">${escapeHtml(c.date)}</span>
-                  <div class="flex items-center gap-1.5">
-                    ${c.isDuplicate ? `<span class="px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 text-[10px] font-extrabold">重複候補</span>` : ""}
-                    <button type="button" data-batch-scope="${idx}"
-                      class="px-2 py-0.5 rounded-full border text-[10px] font-extrabold ${scopeMeta.badgeClass}">${scopeMeta.label}</button>
-                  </div>
-                </div>
-                <div class="mt-1 flex items-baseline justify-between gap-2">
-                  <p class="text-sm font-extrabold text-slate-900 truncate">${escapeHtml(c.store || "店名未入力")}</p>
-                  <p class="text-sm font-extrabold text-slate-900 shrink-0">${formatYen(c.amount)}</p>
-                </div>
-                <div class="mt-1 flex flex-wrap items-center gap-1.5 text-[10px]">
-                  <span class="px-1.5 py-0.5 rounded bg-canvas text-slate-700 font-bold">${escapeHtml(c.category)}</span>
-                  <span class="px-1.5 py-0.5 rounded ${getGroupBadgeClass(c.paymentGroup)} font-bold">${getGroupLabel(c.paymentGroup)}</span>
-                  <span class="px-1.5 py-0.5 rounded bg-canvas text-slate-600">${escapeHtml(c.taxRate)}</span>
-                  ${c.tripTag ? `<span class="px-1.5 py-0.5 rounded bg-sky-50 text-sky-800 font-bold">✈️ ${escapeHtml(c.tripTag)}</span>` : ""}
-                </div>
-              </div>
+      el.batchItemsContainer.innerHTML = currentBatchItems
+        .map((item, idx) => {
+          return `<div class="rounded-2xl bg-canvas border ${item.isDuplicate ? "border-rose-300" : "border-borderWarm"} p-3 space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <label class="flex items-center gap-2 text-xs font-extrabold text-slate-900 cursor-pointer">
+                <input type="checkbox" data-idx="${idx}" class="batch-check w-4 h-4 rounded accent-forest-800" ${item.selected ? "checked" : ""} />
+                <span>#${idx + 1} ${item.isDuplicate ? '<span class="text-rose-600">（重複候補）</span>' : ""}</span>
+              </label>
+              <select data-idx="${idx}" class="batch-scope px-2 py-1 rounded-lg bg-surface border border-borderWarm text-[11px] font-bold">
+                <option value="BUSINESS" ${item.expenseScope === "BUSINESS" ? "selected" : ""}>💼 仕事</option>
+                <option value="UNCLASSIFIED" ${item.expenseScope === "UNCLASSIFIED" ? "selected" : ""}>⏳ 未仕分け</option>
+                <option value="PERSONAL" ${item.expenseScope === "PERSONAL" ? "selected" : ""}>🏠 個人</option>
+              </select>
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+              <input type="date" data-idx="${idx}" value="${escapeHtml(item.date)}" class="batch-date px-2.5 py-1.5 rounded-xl bg-surface border border-borderWarm text-xs font-semibold" />
+              <input type="number" data-idx="${idx}" value="${escapeHtml(item.amount)}" class="batch-amount px-2.5 py-1.5 rounded-xl bg-surface border border-borderWarm text-xs font-extrabold" />
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+              <input type="text" data-idx="${idx}" value="${escapeHtml(item.store)}" placeholder="店名" class="batch-store px-2.5 py-1.5 rounded-xl bg-surface border border-borderWarm text-xs" />
+              <select data-idx="${idx}" class="batch-cat px-2 py-1.5 rounded-xl bg-surface border border-borderWarm text-xs font-semibold">
+                ${CATEGORIES.map((c) => `<option value="${escapeHtml(c)}" ${item.category === c ? "selected" : ""}>${escapeHtml(c)}</option>`).join("")}
+              </select>
             </div>
           </div>`;
         })
         .join("");
 
-      const selectedCount = currentBatchCandidates.filter((c) => c.selected).length;
-      el.btnBatchSave.textContent = `${selectedCount}件をまとめて保存する`;
-      el.btnBatchSave.disabled = selectedCount === 0;
-      el.btnBatchSave.classList.toggle("opacity-50", selectedCount === 0);
+      el.batchItemsContainer.querySelectorAll(".batch-check").forEach((inp) => {
+        inp.addEventListener("change", () => {
+          currentBatchItems[Number(inp.dataset.idx)].selected = inp.checked;
+        });
+      });
+      el.batchItemsContainer.querySelectorAll(".batch-scope").forEach((sel) => {
+        sel.addEventListener("change", () => {
+          currentBatchItems[Number(sel.dataset.idx)].expenseScope = sel.value;
+        });
+      });
+      el.batchItemsContainer.querySelectorAll(".batch-date").forEach((inp) => {
+        inp.addEventListener("change", () => {
+          currentBatchItems[Number(inp.dataset.idx)].date = inp.value;
+        });
+      });
+      el.batchItemsContainer.querySelectorAll(".batch-amount").forEach((inp) => {
+        inp.addEventListener("input", () => {
+          currentBatchItems[Number(inp.dataset.idx)].amount = Number(inp.value) || 0;
+        });
+      });
+      el.batchItemsContainer.querySelectorAll(".batch-store").forEach((inp) => {
+        inp.addEventListener("input", () => {
+          currentBatchItems[Number(inp.dataset.idx)].store = inp.value;
+        });
+      });
+      el.batchItemsContainer.querySelectorAll(".batch-cat").forEach((sel) => {
+        sel.addEventListener("change", () => {
+          currentBatchItems[Number(sel.dataset.idx)].category = sel.value;
+        });
+      });
+    }
+
+    async function saveBatchItems() {
+      const picked = currentBatchItems.filter((x) => x.selected);
+      if (picked.length === 0) {
+        showToast("保存するレシートにチェックを入れてください", "warn");
+        return;
+      }
+      const storageImg = currentBatchImage
+        ? await compressDataUrl(currentBatchImage, STORAGE_IMAGE_MAX_DIM, STORAGE_IMAGE_QUALITY)
+        : "";
+      const records = picked.map((item, idx) =>
+        normalizeReceiptRecord({
+          ...item,
+          id: "rcpt_" + (Date.now() + idx) + "_" + Math.random().toString(36).slice(2, 7),
+          imageDataUrl: storageImg,
+          createdAt: Date.now() + idx,
+          updatedAt: Date.now() + idx
+        })
+      );
+
+      await saveManyReceiptsToDB(records);
+      receipts = [...records, ...receipts];
+      el.modalBatch.classList.add("hidden");
+      refreshAllViews();
+      showToast(`${records.length}枚のレシートをまとめて保存しました！`);
     }
 
     // =========================================================================
@@ -2262,31 +2106,30 @@
     async function handleSelectedPhotoFile(file, keepEditorOpen = false) {
       if (!file) return;
       try {
-        setLoading(true, "画像を最適化中...", "通信量を抑えて高速処理しています");
-        const ocrImageUrl = await compressImageFile(file, OCR_IMAGE_MAX_DIM, OCR_IMAGE_QUALITY);
-        const storageImageUrl = await compressImageSource(ocrImageUrl, STORAGE_IMAGE_MAX_DIM, STORAGE_IMAGE_QUALITY);
+        setLoading(true, "画像を最適化中...", "単一タイル超高速サイズ（768px）に圧縮しています");
+        const optimizedImageUrl = await compressImageFile(file, OCR_IMAGE_MAX_DIM, OCR_IMAGE_QUALITY);
 
         if (!apiKey) {
           setLoading(false);
           if (!keepEditorOpen) openEditorModal();
-          setEditorImage(storageImageUrl, ocrImageUrl);
+          setEditorImage(optimizedImageUrl, optimizedImageUrl);
           showAiError("APIキーが未設定のため手動入力モードで開きました。右上の⚙設定からGemini APIキーを保存するとAI読み取りが使えます。");
           return;
         }
 
         try {
-          const items = await runAiOcrOnDataUrl(ocrImageUrl);
+          const items = await runAiOcrOnDataUrl(optimizedImageUrl);
           setLoading(false);
 
           if (!keepEditorOpen && items.length >= 2) {
-            openBatchModal(items, storageImageUrl);
+            openBatchModal(items, optimizedImageUrl);
             showToast(`${items.length}枚のレシートを検出しました！`);
             return;
           }
 
           const first = items[0];
           if (!keepEditorOpen) {
-            openEditorModal({ ...first, imageDataUrl: storageImageUrl });
+            openEditorModal({ ...first, imageDataUrl: optimizedImageUrl });
           } else {
             el.fieldDate.value = first.date || el.fieldDate.value || getTodayISO();
             if (first.amount) el.fieldAmount.value = first.amount;
@@ -2298,15 +2141,15 @@
             if (first.invoiceNumber) el.fieldInvoice.value = first.invoiceNumber;
             if (first.memo) el.fieldMemo.value = first.memo;
             if (first.tripTag) el.fieldTripTag.value = first.tripTag;
-            setEditorImage(storageImageUrl, ocrImageUrl);
+            setEditorImage(optimizedImageUrl, optimizedImageUrl);
             checkAndRenderEditorDuplicates();
           }
-          setEditorImage(storageImageUrl, ocrImageUrl);
+          setEditorImage(optimizedImageUrl, optimizedImageUrl);
           showToast("AI読み取りが完了しました！");
         } catch (aiErr) {
           setLoading(false);
           if (!keepEditorOpen) openEditorModal();
-          setEditorImage(storageImageUrl, ocrImageUrl);
+          setEditorImage(optimizedImageUrl, optimizedImageUrl);
           if (aiErr.message !== "USER_ABORT") {
             showAiError(aiErr.message || "AI読み取りに失敗しました。手動で入力してください。");
             showToast(aiErr.message || "AI読み取りに失敗しました", "error");
@@ -2321,101 +2164,91 @@
     // =========================================================================
     // 12. CSV / PDF台紙 / JSONバックアップ＆復元 / 既存画像軽量化
     // =========================================================================
-    function downloadBlob(blob, filename) {
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      setTimeout(() => {
-        a.remove();
-        URL.revokeObjectURL(url);
-      }, 500);
+    function getExportTargetReceipts() {
+      return getSortedReceipts().filter((r) => {
+        if (r.expenseScope === "PERSONAL") return false;
+        if (selectedMonth !== "ALL" && !r.date.startsWith(selectedMonth)) return false;
+        if (selectedTripTag !== "ALL" && (r.tripTag || "") !== selectedTripTag) return false;
+        if (exportScope !== "ALL" && r.paymentGroup !== exportScope) return false;
+        return true;
+      });
     }
 
-    function buildExportFileSuffix() {
-      const parts = [selectedMonth === "ALL" ? "all" : selectedMonth];
-      if (selectedTripTag !== "ALL") parts.push(selectedTripTag);
-      if (exportPaymentScope !== "ALL") parts.push(exportPaymentScope.toLowerCase());
-      return parts.join("_");
-    }
-
-    function exportCSV() {
-      const target = getExportTargetReceipts();
-      if (target.length === 0) {
-        showToast("書き出す対象データがありません", "error");
+    function exportCsvFile() {
+      const targets = getExportTargetReceipts();
+      if (targets.length === 0) {
+        showToast("書き出し対象のレシートがありません", "warn");
         return;
       }
 
-      const headers = ["日付", "店名・支払先", "金額(税込)", "区分", "勘定科目", "支払方法", "消費税率", "インボイス番号", "仕分け", "タグ・出張名", "メモ"];
-      const csvCell = (val) => `"${String(val ?? "").replace(/"/g, '""')}"`;
-      const rows = target.map((r) => [
+      const headers = ["日付", "区分", "勘定科目", "店名・支払先", "税込金額", "消費税率", "支払方法", "インボイス番号", "仕分け", "タグ・出張", "メモ"];
+      const rows = targets.map((r) => [
         r.date,
+        GROUP_LABELS[r.paymentGroup] || "",
+        r.category,
         r.store,
         r.amount,
-        getGroupLabel(r.paymentGroup),
-        r.category,
-        r.paymentMethod,
         r.taxRate,
+        r.paymentMethod,
         r.invoiceNumber,
         r.expenseScope === "UNCLASSIFIED" ? "未仕分け" : "仕事",
-        r.tripTag,
+        r.tripTag || "",
         r.memo
-      ].map(csvCell).join(","));
+      ]);
 
-      const bom = "\uFEFF";
-      const csv = bom + [headers.map(csvCell).join(","), ...rows].join("\r\n");
-      downloadBlob(new Blob([csv], { type: "text/csv;charset=utf-8;" }), `receipts_${buildExportFileSuffix()}.csv`);
-      showToast(`CSV（${target.length}件）を書き出しました`);
+      const csvBody = [headers, ...rows]
+        .map((cols) => cols.map((v) => `"${String(v ?? "").replace(/"/g, '""')}"`).join(","))
+        .join("\r\n");
+
+      const blob = new Blob(["\uFEFF" + csvBody], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `receipts_${selectedMonth === "ALL" ? "all" : selectedMonth}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast(`${targets.length}件のCSVを書き出しました`);
     }
 
-    function exportPDF() {
-      const target = getExportTargetReceipts();
-      if (target.length === 0) {
-        showToast("PDF台紙に出力するデータがありません", "error");
+    function exportPdfPrintSheet() {
+      const targets = getExportTargetReceipts();
+      if (targets.length === 0) {
+        showToast("PDF化するレシートがありません", "warn");
         return;
       }
 
       const pages = [];
-      for (let i = 0; i < target.length; i += pdfPerPage) {
-        pages.push(target.slice(i, i + pdfPerPage));
+      for (let i = 0; i < targets.length; i += pdfPerPage) {
+        pages.push(targets.slice(i, i + pdfPerPage));
       }
 
-      const gridClass = pdfPerPage === 2 ? "grid-cols-1" : "grid-cols-2";
-      const imgMaxH = pdfPerPage === 2 ? "380px" : "240px";
+      const gridCols = pdfPerPage === 2 ? "grid-template-columns: 1fr 1fr;" : "grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr;";
+      const imgMaxH = pdfPerPage === 2 ? "160mm" : "82mm";
 
       el.printArea.innerHTML = pages
-        .map((chunk, pageIdx) => {
+        .map((chunk, pIdx) => {
           const cards = chunk
-            .map(
-              (r) => `<div class="border border-slate-300 rounded-xl p-3 flex flex-col justify-between gap-2 break-inside-avoid">
-                <div class="text-xs space-y-0.5">
-                  <div class="flex items-center justify-between font-bold">
-                    <span>${escapeHtml(r.date)}</span>
-                    <span class="text-sm">${formatYen(r.amount)}</span>
-                  </div>
-                  <p class="font-bold truncate">${escapeHtml(r.store || "店名未入力")}</p>
-                  <p class="text-[10px] text-slate-600">${escapeHtml(r.category)} / ${getGroupLabel(r.paymentGroup)} / ${escapeHtml(r.taxRate)} ${r.invoiceNumber ? `/ ${escapeHtml(r.invoiceNumber)}` : ""}</p>
-                  ${r.memo ? `<p class="text-[10px] text-slate-500 truncate">${escapeHtml(r.memo)}</p>` : ""}
+            .map((r) => {
+              const imgTag = r.imageDataUrl
+                ? `<img src="${escapeHtml(r.imageDataUrl)}" style="max-height:${imgMaxH}; max-width:100%; object-fit:contain; margin:0 auto; display:block;" />`
+                : `<div style="height:60mm; display:flex; align-items:center; justify-content:center; color:#94a3b8; font-size:12px;">（レシート画像なし・出金伝票記録）</div>`;
+              return `<div style="border:1px solid #cbd5e1; border-radius:8px; padding:8px; display:flex; flex-direction:column; justify-content:space-between;">
+                <div style="font-size:11px; line-height:1.4; border-bottom:1px solid #e2e8f0; padding-bottom:4px; margin-bottom:6px;">
+                  <strong>${escapeHtml(r.date)}</strong> ｜ <strong>${formatYen(r.amount)}</strong>（${escapeHtml(r.taxRate)}）<br/>
+                  ${escapeHtml(r.store || "店名未入力")} ［${escapeHtml(r.category)} / ${escapeHtml(r.paymentMethod)}］
+                  ${r.invoiceNumber ? `<br/>登録番号: ${escapeHtml(r.invoiceNumber)}` : ""}
                 </div>
-                <div class="flex-1 flex items-center justify-center bg-slate-50 rounded-lg overflow-hidden p-1">
-                  ${
-                    r.imageDataUrl
-                      ? `<img src="${r.imageDataUrl}" alt="領収書" style="max-height:${imgMaxH};max-width:100%;object-fit:contain;" />`
-                      : `<span class="text-xs text-slate-400 py-8">画像なし（出金伝票記録）</span>`
-                  }
-                </div>
-              </div>`
-            )
+                <div style="flex:1; display:flex; align-items:center; justify-content:center; overflow:hidden;">${imgTag}</div>
+              </div>`;
+            })
             .join("");
 
-          return `<div class="print-page space-y-3">
-            <div class="flex items-center justify-between border-b border-slate-300 pb-1.5 text-xs">
-              <span class="font-bold">領収書台紙（${escapeHtml(formatMonthLabel(selectedMonth))}${selectedTripTag !== "ALL" ? `・${escapeHtml(selectedTripTag)}` : ""}）</span>
-              <span>Page ${pageIdx + 1} / ${pages.length}</span>
+          return `<div class="print-page" style="height:265mm; display:flex; flex-direction:column;">
+            <div style="display:flex; justify-content:space-between; font-size:11px; color:#475569; margin-bottom:6px;">
+              <span>領収書貼付台紙（${escapeHtml(selectedMonth === "ALL" ? "全期間" : selectedMonth)}）</span>
+              <span>${pIdx + 1} / ${pages.length} ページ</span>
             </div>
-            <div class="grid ${gridClass} gap-3">${cards}</div>
+            <div style="flex:1; display:grid; gap:8px; ${gridCols}">${cards}</div>
           </div>`;
         })
         .join("");
@@ -2423,183 +2256,208 @@
       el.printArea.classList.remove("hidden");
       setTimeout(() => {
         window.print();
-        setTimeout(() => el.printArea.classList.add("hidden"), 500);
-      }, 150);
+        el.printArea.classList.add("hidden");
+      }, 200);
     }
 
-    function exportBackupJSON() {
+    function exportJsonBackup() {
       const payload = {
-        app: "receipt_manager",
-        version: 2,
+        app: "receipt-manager",
+        version: 1,
         exportedAt: new Date().toISOString(),
-        receipts
+        receipts: getSortedReceipts()
       };
-      downloadBlob(
-        new Blob([JSON.stringify(payload)], { type: "application/json" }),
-        `receipt_backup_${getTodayISO()}.json`
-      );
-      showToast(`全${receipts.length}件をJSON保存しました`);
+      const blob = new Blob([JSON.stringify(payload)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `receipt_backup_${getTodayISO()}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast(`${receipts.length}件のバックアップを保存しました`);
     }
 
-    async function importBackupJSON(file) {
+    async function importJsonBackup(file) {
       if (!file) return;
       try {
         const text = await file.text();
         const parsed = JSON.parse(text);
-        const list = extractReceiptsFromUnknownValue(parsed);
-        if (list.length === 0) {
-          showToast("有効なレシートデータが見つかりませんでした", "error");
+        const list = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.receipts) ? parsed.receipts : null;
+        if (!list) {
+          showToast("バックアップファイルの形式が正しくありません", "error");
           return;
         }
+
         const existingIds = new Set(receipts.map((r) => r.id));
-        const existingSigs = new Set(receipts.map((r) => `${r.date}|${r.amount}|${r.store}`));
-        let added = 0;
+        const existingSignatures = new Set(receipts.map((r) => `${r.date}_${r.amount}_${r.store}`));
+        const added = [];
 
         for (const raw of list) {
-          const norm = normalizeReceipt(raw);
-          const sig = `${norm.date}|${norm.amount}|${norm.store}`;
-          if (existingIds.has(norm.id) || existingSigs.has(sig)) continue;
-          await saveReceiptToDB(norm);
+          const norm = normalizeReceiptRecord(raw);
+          if (!norm) continue;
+          const sig = `${norm.date}_${norm.amount}_${norm.store}`;
+          if (existingIds.has(norm.id) || existingSignatures.has(sig)) continue;
           existingIds.add(norm.id);
-          existingSigs.add(sig);
-          added++;
+          existingSignatures.add(sig);
+          added.push(norm);
         }
-        renderAll();
-        showToast(`${added}件のレシートを復元・統合しました`);
+
+        if (added.length > 0) {
+          await saveManyReceiptsToDB(added);
+          receipts = [...added, ...receipts];
+          refreshAllViews();
+        }
+        showToast(`${added.length}件の新しいレシートを復元しました（重複はスキップ）`);
       } catch {
-        showToast("JSONファイルの読み込みに失敗しました", "error");
+        showToast("バックアップの読み込みに失敗しました", "error");
       }
     }
 
     async function optimizeExistingImages() {
-      const withImages = receipts.filter((r) => r.imageDataUrl);
-      if (withImages.length === 0) {
-        showToast("圧縮対象の画像がありません", "info");
-        return;
-      }
-      setLoading(true, "保存済み画像を軽量化中...", `0 / ${withImages.length}件`);
       let count = 0;
-      try {
-        for (const item of withImages) {
-          const compressed = await compressImageSource(
-            item.imageDataUrl,
-            STORAGE_IMAGE_MAX_DIM,
-            STORAGE_IMAGE_QUALITY
-          );
-          if (compressed.length < item.imageDataUrl.length) {
-            await saveReceiptToDB({ ...item, imageDataUrl: compressed, updatedAt: Date.now() });
-            count++;
-          }
-          el.loadingSubtitle.textContent = `${count} / ${withImages.length}件 完了`;
+      for (let i = 0; i < receipts.length; i++) {
+        if (receipts[i].imageDataUrl && receipts[i].imageDataUrl.length > 90000) {
+          const smaller = await compressDataUrl(receipts[i].imageDataUrl, STORAGE_IMAGE_MAX_DIM, STORAGE_IMAGE_QUALITY);
+          receipts[i] = { ...receipts[i], imageDataUrl: smaller };
+          await saveReceiptToDB(receipts[i]);
+          count++;
         }
-        setLoading(false);
-        renderAll();
-        showToast(`${count}枚の画像を軽量化しました！`);
-      } catch {
-        setLoading(false);
-        showToast("画像の軽量化中にエラーが発生しました", "error");
       }
+      showToast(count > 0 ? `${count}枚の画像を軽量化しました` : "すでにすべての画像が軽量化済みです");
     }
 
     // =========================================================================
-    // 13. UI設定（APIキー表示・下部ドックオフセット）
+    // 13. モーダル・設定ヘルパー
     // =========================================================================
-    function updateApiKeyStatusUI() {
-      el.fieldGeminiApiKey.value = apiKey;
+    function openZoomModal(src) {
+      el.zoomImageTarget.src = src;
+      el.modalImageZoom.classList.remove("hidden");
+    }
+
+    function updateApiKeyUi() {
       if (apiKey) {
+        el.fieldGeminiApikey.value = apiKey;
         el.apikeyStatusBadge.textContent = "設定済み";
-        el.apikeyStatusBadge.className = "px-2 py-0.5 rounded-full text-[11px] font-bold bg-forest-50 text-forest-800";
+        el.apikeyStatusBadge.className = "px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800";
       } else {
+        el.fieldGeminiApikey.value = "";
         el.apikeyStatusBadge.textContent = "未設定";
         el.apikeyStatusBadge.className = "px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800";
       }
     }
 
-    function applyDockOffsetUI() {
-      document.body.classList.toggle("netlify-dock-offset", dockOffsetEnabled);
-      el.btnToggleDockOffset.textContent = dockOffsetEnabled ? "ON" : "OFF";
-      el.btnToggleDockOffset.className = dockOffsetEnabled
-        ? "min-h-[44px] px-4 rounded-xl bg-forest-800 text-white text-xs font-bold shrink-0 transition"
-        : "min-h-[44px] px-4 rounded-xl bg-canvas border border-borderWarm text-slate-600 text-xs font-bold shrink-0 transition";
-    }
-
-    function switchMainTab(tab) {
-      currentMainTab = tab;
-      const isList = tab === "list";
-      el.viewList.classList.toggle("hidden", !isList);
-      el.viewAnalytics.classList.toggle("hidden", isList);
-      el.navList.className = isList
-        ? "flex-1 min-h-[48px] rounded-2xl bg-forest-50 text-forest-900 text-xs font-extrabold transition"
-        : "flex-1 min-h-[48px] rounded-2xl text-slate-600 hover:text-slate-900 text-xs font-bold transition";
-      el.navAnalytics.className = !isList
-        ? "flex-1 min-h-[48px] rounded-2xl bg-forest-50 text-forest-900 text-xs font-extrabold transition"
-        : "flex-1 min-h-[48px] rounded-2xl text-slate-600 hover:text-slate-900 text-xs font-bold transition";
-      if (!isList) renderAnalytics();
+    function applyDockOffsetUi() {
+      if (dockOffsetEnabled) {
+        document.body.classList.add("netlify-dock-offset");
+        el.btnToggleDockOffset.textContent = "ON";
+        el.btnToggleDockOffset.className = "min-h-[44px] px-4 rounded-xl bg-forest-800 text-white text-xs font-bold shrink-0 transition";
+      } else {
+        document.body.classList.remove("netlify-dock-offset");
+        el.btnToggleDockOffset.textContent = "OFF";
+        el.btnToggleDockOffset.className = "min-h-[44px] px-4 rounded-xl bg-canvas border border-borderWarm text-slate-700 text-xs font-bold shrink-0 transition";
+      }
     }
 
     // =========================================================================
-    // 14. イベントリスナー登録
+    // 14. イベントリスナー初期化＆起動
     // =========================================================================
-    function setupEventListeners() {
-      // 月別ピル
-      el.monthPills.addEventListener("click", (e) => {
-        const btn = e.target.closest(".month-pill");
-        if (!btn) return;
-        selectedMonth = btn.dataset.month;
-        renderAll();
+    function populateCategorySelects() {
+      el.categoryFilter.innerHTML =
+        `<option value="ALL">すべての勘定科目</option>` +
+        CATEGORIES.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
+
+      el.fieldCategory.innerHTML = CATEGORIES.map(
+        (c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`
+      ).join("");
+    }
+
+    function bindEvents() {
+      // 下部ナビ
+      el.navList.addEventListener("click", () => {
+        el.viewList.classList.remove("hidden");
+        el.viewAnalytics.classList.add("hidden");
+        el.navList.className = "flex-1 min-h-[48px] rounded-2xl bg-forest-50 text-forest-900 text-xs font-extrabold transition";
+        el.navAnalytics.className = "flex-1 min-h-[48px] rounded-2xl text-slate-600 hover:text-slate-900 text-xs font-bold transition";
       });
 
-      // 仕分けタブ
-      el.expenseScopeTabs.addEventListener("click", (e) => {
-        const btn = e.target.closest(".scope-tab");
-        if (!btn) return;
-        selectedScope = btn.dataset.scope;
-        el.expenseScopeTabs.querySelectorAll(".scope-tab").forEach((b) => {
-          const active = b.dataset.scope === selectedScope;
-          b.className = active
-            ? "scope-tab min-h-[34px] rounded-lg text-xs font-extrabold bg-forest-800 text-white shadow-2xs transition"
-            : "scope-tab min-h-[34px] rounded-lg text-xs font-bold text-slate-600 hover:bg-white/60 transition";
+      el.navAnalytics.addEventListener("click", () => {
+        el.viewList.classList.add("hidden");
+        el.viewAnalytics.classList.remove("hidden");
+        el.navAnalytics.className = "flex-1 min-h-[48px] rounded-2xl bg-forest-50 text-forest-900 text-xs font-extrabold transition";
+        el.navList.className = "flex-1 min-h-[48px] rounded-2xl text-slate-600 hover:text-slate-900 text-xs font-bold transition";
+        renderAnalytics();
+      });
+
+      el.navExport.addEventListener("click", () => {
+        el.autosaveCountBadge.textContent = `${receipts.length}件保存中`;
+        el.modalExport.classList.remove("hidden");
+      });
+
+      // 撮影・手動追加
+      let keepEditorOnPhoto = false;
+      el.btnScanMain.addEventListener("click", () => {
+        keepEditorOnPhoto = false;
+        el.inputPhoto.value = "";
+        el.inputPhoto.click();
+      });
+
+      el.btnChangePhoto.addEventListener("click", () => {
+        keepEditorOnPhoto = true;
+        el.inputPhoto.value = "";
+        el.inputPhoto.click();
+      });
+
+      el.inputPhoto.addEventListener("change", (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (file) handleSelectedPhotoFile(file, keepEditorOnPhoto);
+      });
+
+      el.btnManualAdd.addEventListener("click", () => openEditorModal());
+
+      // フィルター類
+      document.querySelectorAll(".scope-tab").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          selectedExpenseScope = btn.dataset.scope;
+          document.querySelectorAll(".scope-tab").forEach((b) => {
+            const active = b.dataset.scope === selectedExpenseScope;
+            b.className = active
+              ? "scope-tab min-h-[34px] rounded-lg text-xs font-extrabold bg-forest-800 text-white shadow-2xs transition"
+              : "scope-tab min-h-[34px] rounded-lg text-xs font-bold text-slate-700 hover:bg-white/60 transition";
+          });
+          renderReceiptList();
         });
-        renderReceiptList();
       });
 
-      // 区分タブ
-      el.paymentFilterTabs.addEventListener("click", (e) => {
-        const btn = e.target.closest(".filter-tab");
-        if (!btn) return;
-        selectedPaymentFilter = btn.dataset.filter;
-        el.paymentFilterTabs.querySelectorAll(".filter-tab").forEach((b) => {
-          const active = b.dataset.filter === selectedPaymentFilter;
-          b.className = active
-            ? "filter-tab min-h-[38px] rounded-xl text-xs font-bold bg-forest-800 text-white shadow-sm transition"
-            : "filter-tab min-h-[38px] rounded-xl text-xs font-bold text-slate-600 hover:text-slate-900 transition";
+      document.querySelectorAll(".filter-tab").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          selectedPaymentFilter = btn.dataset.filter;
+          document.querySelectorAll(".filter-tab").forEach((b) => {
+            const active = b.dataset.filter === selectedPaymentFilter;
+            b.className = active
+              ? "filter-tab min-h-[38px] rounded-xl text-xs font-bold bg-forest-800 text-white shadow-sm transition"
+              : "filter-tab min-h-[38px] rounded-xl text-xs font-bold text-slate-600 hover:text-slate-900 transition";
+          });
+          renderReceiptList();
         });
-        renderReceiptList();
       });
 
-      // 出張・タグピル
-      el.tripTagPills.addEventListener("click", (e) => {
-        const btn = e.target.closest(".trip-tag-pill");
-        if (!btn) return;
-        selectedTripTag = btn.dataset.tripTag;
-        renderAll();
-      });
-
-      // 検索・科目フィルタ・表／カード切替
       el.searchInput.addEventListener("input", () => {
         searchQuery = el.searchInput.value;
         renderReceiptList();
       });
+
       el.categoryFilter.addEventListener("change", () => {
         selectedCategoryFilter = el.categoryFilter.value;
         renderReceiptList();
       });
+
       el.btnViewCard.addEventListener("click", () => {
         listViewMode = "card";
         el.btnViewCard.className = "min-h-[34px] px-2.5 rounded-xl text-xs font-bold flex items-center gap-1 bg-forest-800 text-white shadow-2xs transition";
         el.btnViewTable.className = "min-h-[34px] px-2.5 rounded-xl text-xs font-bold flex items-center gap-1 text-slate-600 hover:text-slate-900 transition";
         renderReceiptList();
       });
+
       el.btnViewTable.addEventListener("click", () => {
         listViewMode = "table";
         el.btnViewTable.className = "min-h-[34px] px-2.5 rounded-xl text-xs font-bold flex items-center gap-1 bg-forest-800 text-white shadow-2xs transition";
@@ -2607,162 +2465,83 @@
         renderReceiptList();
       });
 
-      // 一覧アイテムのクリック（ワンタップ仕分け・編集・拡大）
-      const handleListAction = async (e) => {
-        const target = e.target.closest("[data-action]");
-        if (!target) return;
-        const action = target.dataset.action;
-        const id = target.dataset.id;
-        const item = receipts.find((r) => r.id === id);
-        if (!item) return;
+      // エディタ内イベント
+      el.btnEditorClose.addEventListener("click", () => closeEditorModal(false));
+      el.btnEditorCancel.addEventListener("click", () => closeEditorModal(true));
 
-        if (action === "toggle-scope") {
-          e.stopPropagation();
-          const next = getNextScope(item.expenseScope);
-          await saveReceiptToDB({ ...item, expenseScope: next, updatedAt: Date.now() });
-          renderAll();
-          showToast(`「${getScopeMeta(next).label}」に変更しました`, "info");
-        } else if (action === "zoom" && item.imageDataUrl) {
-          e.stopPropagation();
-          el.zoomImageTarget.src = item.imageDataUrl;
-          el.modalImageZoom.classList.remove("hidden");
-        } else if (action === "edit") {
-          openEditorModal(item);
-        }
-      };
-      el.receiptCardsContainer.addEventListener("click", handleListAction);
-      el.receiptTableBody.addEventListener("click", handleListAction);
-
-      // 下部ナビ＆ヘッダー操作
-      el.navList.addEventListener("click", () => switchMainTab("list"));
-      el.navAnalytics.addEventListener("click", () => switchMainTab("analytics"));
-      el.btnManualAdd.addEventListener("click", () => openEditorModal());
-
-      let isChangingPhotoInEditor = false;
-      el.btnScanMain.addEventListener("click", () => {
-        isChangingPhotoInEditor = false;
-        el.inputReceiptPhoto.value = "";
-        el.inputReceiptPhoto.click();
-      });
-      el.btnChangePhoto.addEventListener("click", () => {
-        isChangingPhotoInEditor = true;
-        el.inputReceiptPhoto.value = "";
-        el.inputReceiptPhoto.click();
-      });
-      el.inputReceiptPhoto.addEventListener("change", (e) => {
-        const file = e.target.files && e.target.files[0];
-        if (file) handleSelectedPhotoFile(file, isChangingPhotoInEditor);
+      document.querySelectorAll(".editor-scope-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          updateEditorScopeButtons(btn.dataset.scope);
+          scheduleDraftSave();
+        });
       });
 
-      // AI再読み取り
+      document.querySelectorAll(".group-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const g = btn.dataset.group;
+          updatePaymentGroupButtons(g);
+          if (g === "CARD") el.fieldPaymentMethod.value = "クレジットカード";
+          if (g === "TAX") {
+            el.fieldPaymentMethod.value = "納付書・税金";
+            el.fieldCategory.value = "租税公課";
+            el.fieldTaxRate.value = "非課税";
+          }
+          scheduleDraftSave();
+        });
+      });
+
+      document.querySelectorAll(".quick-preset-btn").forEach((btn) => {
+        btn.addEventListener("click", () => applyQuickPreset(btn.dataset.preset));
+      });
+
+      [el.fieldDate, el.fieldAmount].forEach((inp) => {
+        inp.addEventListener("input", () => {
+          checkAndRenderEditorDuplicates();
+          scheduleDraftSave();
+        });
+      });
+
+      [el.fieldStore, el.fieldCategory, el.fieldPaymentMethod, el.fieldTaxRate, el.fieldInvoice, el.fieldMemo, el.fieldTripTag].forEach((inp) => {
+        inp.addEventListener("input", scheduleDraftSave);
+      });
+
+      el.btnDiscardDuplicateInline.addEventListener("click", () => {
+        closeEditorModal(true);
+        showToast("重複レシートを登録から外しました");
+      });
+
       el.btnRescanAi.addEventListener("click", async () => {
-        const src = currentEditorOcrImageDataUrl || currentEditorImageDataUrl;
-        if (!src) return;
+        if (!currentEditorOcrImage) return;
         showAiError("");
         try {
-          const items = await runAiOcrOnDataUrl(src);
+          const items = await runAiOcrOnDataUrl(currentEditorOcrImage);
           setLoading(false);
           const first = items[0];
-          el.fieldDate.value = first.date || el.fieldDate.value || getTodayISO();
+          if (first.date) el.fieldDate.value = first.date;
           if (first.amount) el.fieldAmount.value = first.amount;
           if (first.store) el.fieldStore.value = first.store;
           updatePaymentGroupButtons(first.paymentGroup || "CASH_QR");
           el.fieldCategory.value = first.category || "消耗品費";
           el.fieldPaymentMethod.value = first.paymentMethod || "現金";
           el.fieldTaxRate.value = first.taxRate || "10%";
-          if (first.invoiceNumber) el.fieldInvoice.value = first.invoiceNumber;
-          if (first.memo) el.fieldMemo.value = first.memo;
+          el.fieldInvoice.value = first.invoiceNumber || "";
+          el.fieldMemo.value = first.memo || "";
           if (first.tripTag) el.fieldTripTag.value = first.tripTag;
           checkAndRenderEditorDuplicates();
           showToast("AIで再読み取りしました！");
         } catch (err) {
           setLoading(false);
           if (err.message !== "USER_ABORT") {
-            showAiError(err.message || "AI再読み取りに失敗しました");
-            showToast(err.message || "AI再読み取りに失敗しました", "error");
+            showAiError(err.message || "再読み取りに失敗しました");
           }
         }
       });
 
-      // 下書き復元・破棄
-      el.btnDiscardDraft.addEventListener("click", () => {
-        clearDraft();
-        showToast("下書きを破棄しました", "info");
-      });
-      el.btnRestoreDraft.addEventListener("click", () => {
-        try {
-          const d = JSON.parse(localStorage.getItem(DRAFT_STORAGE_KEY) || "{}");
-          openEditorModal(d);
-        } catch {
-          clearDraft();
-        }
-      });
-
-      // エディタ内部イベント
-      el.btnEditorClose.addEventListener("click", closeEditorModal);
-      el.btnEditorCancel.addEventListener("click", closeEditorModal);
-      el.modalEditor.addEventListener("click", (e) => {
-        if (e.target === el.modalEditor) closeEditorModal();
-      });
-
-      el.expenseScopeSelector.addEventListener("click", (e) => {
-        const btn = e.target.closest(".editor-scope-btn");
-        if (btn) updateEditorScopeButtons(btn.dataset.scope);
-      });
-      el.paymentGroupSelector.addEventListener("click", (e) => {
-        const btn = e.target.closest(".group-btn");
-        if (btn) updatePaymentGroupButtons(btn.dataset.group);
-      });
-
-      el.quickPresetBar.addEventListener("click", (e) => {
-        const btn = e.target.closest(".quick-preset-btn");
-        if (!btn) return;
-        const preset = QUICK_PRESETS[btn.dataset.preset];
-        if (!preset) return;
-        if (preset.store) el.fieldStore.value = preset.store;
-        updatePaymentGroupButtons(preset.paymentGroup);
-        updateEditorScopeButtons(preset.expenseScope);
-        el.fieldCategory.value = preset.category;
-        el.fieldPaymentMethod.value = preset.paymentMethod;
-        el.fieldTaxRate.value = preset.taxRate;
-        el.fieldMemo.value = el.fieldMemo.value
-          ? `${el.fieldMemo.value} / ${preset.memo}`
-          : preset.memo;
-        saveDraftToLocalStorage();
-        showToast("クイック入力を反映しました", "info");
-      });
-
-      el.tripTagSuggestions.addEventListener("click", (e) => {
-        const btn = e.target.closest(".trip-suggest-btn");
-        if (!btn) return;
-        el.fieldTripTag.value = btn.dataset.suggestTag;
-        saveDraftToLocalStorage();
-      });
-
       el.btnPreviewZoom.addEventListener("click", () => {
-        if (!currentEditorImageDataUrl) return;
-        el.zoomImageTarget.src = currentEditorImageDataUrl;
-        el.modalImageZoom.classList.remove("hidden");
+        if (currentEditorStorageImage) openZoomModal(currentEditorStorageImage);
       });
 
-      // 重複チェック＆自動下書き保存
-      [el.fieldDate, el.fieldAmount].forEach((inp) => {
-        inp.addEventListener("input", () => {
-          checkAndRenderEditorDuplicates();
-          saveDraftToLocalStorage();
-        });
-      });
-      [el.fieldStore, el.fieldMemo, el.fieldTripTag, el.fieldInvoice].forEach((inp) => {
-        inp.addEventListener("input", saveDraftToLocalStorage);
-      });
-
-      el.btnDiscardDuplicateInline.addEventListener("click", () => {
-        clearDraft();
-        closeEditorModal();
-        showToast("重複レシートを登録から外しました", "info");
-      });
-
-      // 削除確認
+      // 削除ボタン
       el.btnDeleteTrigger.addEventListener("click", () => {
         el.deleteConfirmBox.classList.remove("hidden");
       });
@@ -2772,216 +2551,209 @@
       el.btnDeleteConfirm.addEventListener("click", async () => {
         const id = el.fieldId.value;
         if (!id) return;
+        receipts = receipts.filter((r) => r.id !== id);
         await deleteReceiptFromDB(id);
-        closeEditorModal();
-        renderAll();
-        showToast("レシートを削除しました", "info");
+        closeEditorModal(true);
+        refreshAllViews();
+        showToast("レシートを削除しました");
       });
 
-      // フォーム送信（重複確認付き）
+      // 保存送信
       el.receiptForm.addEventListener("submit", async (e) => {
         e.preventDefault();
-        const data = collectFormData();
-        const dups = findDuplicateReceipts(data.date, data.amount, el.fieldId.value);
-        if (dups.length > 0) {
-          pendingDuplicateSaveData = data;
+        const candidate = {
+          id: el.fieldId.value || generateId(),
+          date: normalizeDateString(el.fieldDate.value),
+          amount: Math.max(0, Math.round(Number(el.fieldAmount.value) || 0)),
+          store: el.fieldStore.value.trim(),
+          paymentGroup: el.fieldPaymentGroup.value,
+          expenseScope: el.fieldExpenseScope.value,
+          category: el.fieldCategory.value,
+          paymentMethod: el.fieldPaymentMethod.value,
+          taxRate: el.fieldTaxRate.value,
+          invoiceNumber: el.fieldInvoice.value.trim().toUpperCase(),
+          memo: el.fieldMemo.value.trim(),
+          tripTag: el.fieldTripTag.value.trim(),
+          imageDataUrl: currentEditorStorageImage
+        };
+
+        const dups = findDuplicateReceipts(candidate.date, candidate.amount, el.fieldId.value);
+        if (dups.length > 0 && !el.fieldId.value) {
+          pendingDuplicateCandidate = candidate;
           el.duplicateModalList.innerHTML = dups
             .map(
-              (d) => `<div class="rounded-xl bg-canvas border border-borderWarm p-2.5 flex items-center gap-2.5">
-                ${
-                  d.imageDataUrl
-                    ? `<img src="${d.imageDataUrl}" alt="" class="w-10 h-12 rounded-lg object-cover border border-borderWarm shrink-0" />`
-                    : `<div class="w-10 h-12 rounded-lg bg-surface flex items-center justify-center text-[10px] text-slate-400 shrink-0">なし</div>`
-                }
-                <div class="min-w-0">
-                  <p class="text-xs font-extrabold text-slate-900 truncate">${escapeHtml(d.store || "店名未入力")}</p>
-                  <p class="text-[11px] text-slate-500">${escapeHtml(d.date)} / ${formatYen(d.amount)} / ${escapeHtml(d.category)}</p>
-                </div>
+              (d) => `<div class="rounded-xl bg-canvas border border-borderWarm p-2.5 text-xs">
+                <p class="font-extrabold text-slate-900">${escapeHtml(d.store || "（店名未入力）")}</p>
+                <p class="text-[11px] text-slate-500">${escapeHtml(d.date)} / ${formatYen(d.amount)} / ${escapeHtml(d.category)}</p>
               </div>`
             )
             .join("");
           el.modalDuplicateConfirm.classList.remove("hidden");
           return;
         }
-        await commitSaveReceipt(data);
+
+        await commitReceiptRecord(candidate);
       });
 
+      // 重複確認モーダル
       el.btnDupSkip.addEventListener("click", () => {
-        pendingDuplicateSaveData = null;
+        pendingDuplicateCandidate = null;
         el.modalDuplicateConfirm.classList.add("hidden");
-        clearDraft();
-        closeEditorModal();
-        showToast("重複レシートを登録から外しました", "info");
+        closeEditorModal(true);
+        showToast("重複レシートを登録から外しました");
       });
       el.btnDupKeep.addEventListener("click", async () => {
-        const data = pendingDuplicateSaveData;
-        pendingDuplicateSaveData = null;
         el.modalDuplicateConfirm.classList.add("hidden");
-        if (data) await commitSaveReceipt(data);
+        if (pendingDuplicateCandidate) {
+          const item = pendingDuplicateCandidate;
+          pendingDuplicateCandidate = null;
+          await commitReceiptRecord(item);
+        }
       });
       el.btnDupCancel.addEventListener("click", () => {
-        pendingDuplicateSaveData = null;
+        pendingDuplicateCandidate = null;
         el.modalDuplicateConfirm.classList.add("hidden");
       });
 
-      // 複数枚まとめ撮りモーダル
-      const closeBatchModal = () => el.modalBatch.classList.add("hidden");
-      el.btnBatchClose.addEventListener("click", closeBatchModal);
-      el.btnBatchCancel.addEventListener("click", closeBatchModal);
+      // まとめ撮りモーダル
+      el.btnBatchClose.addEventListener("click", () => el.modalBatch.classList.add("hidden"));
+      el.btnBatchCancel.addEventListener("click", () => el.modalBatch.classList.add("hidden"));
       el.btnBatchZoom.addEventListener("click", () => {
-        if (!currentBatchImageDataUrl) return;
-        el.zoomImageTarget.src = currentBatchImageDataUrl;
-        el.modalImageZoom.classList.remove("hidden");
+        if (currentBatchImage) openZoomModal(currentBatchImage);
       });
       el.btnBatchScopeBusiness.addEventListener("click", () => {
-        currentBatchCandidates.forEach((c) => { c.expenseScope = "BUSINESS"; });
+        currentBatchItems.forEach((x) => (x.expenseScope = "BUSINESS"));
         renderBatchItems();
       });
       el.btnBatchScopeUnclassified.addEventListener("click", () => {
-        currentBatchCandidates.forEach((c) => { c.expenseScope = "UNCLASSIFIED"; });
+        currentBatchItems.forEach((x) => (x.expenseScope = "UNCLASSIFIED"));
         renderBatchItems();
       });
-      el.batchItemsContainer.addEventListener("change", (e) => {
-        const cb = e.target.closest("[data-batch-check]");
-        if (!cb) return;
-        const idx = Number(cb.dataset.batchCheck);
-        if (currentBatchCandidates[idx]) {
-          currentBatchCandidates[idx].selected = cb.checked;
-          renderBatchItems();
-        }
+      el.btnBatchSave.addEventListener("click", saveBatchItems);
+
+      // 下書き復元・破棄
+      el.btnDiscardDraft.addEventListener("click", () => {
+        localStorage.removeItem(DRAFT_STORAGE_KEY);
+        updateDraftBanner();
+        showToast("下書きを破棄しました");
       });
-      el.batchItemsContainer.addEventListener("click", (e) => {
-        const btn = e.target.closest("[data-batch-scope]");
-        if (!btn) return;
-        const idx = Number(btn.dataset.batchScope);
-        if (currentBatchCandidates[idx]) {
-          currentBatchCandidates[idx].expenseScope = getNextScope(currentBatchCandidates[idx].expenseScope);
-          renderBatchItems();
+      el.btnRestoreDraft.addEventListener("click", () => {
+        try {
+          const d = JSON.parse(localStorage.getItem(DRAFT_STORAGE_KEY) || "{}");
+          openEditorModal(d);
+        } catch {
+          localStorage.removeItem(DRAFT_STORAGE_KEY);
+          updateDraftBanner();
         }
-      });
-      el.btnBatchSave.addEventListener("click", async () => {
-        const targets = currentBatchCandidates.filter((c) => c.selected);
-        if (targets.length === 0) return;
-        for (const item of targets) {
-          await saveReceiptToDB({
-            ...item,
-            id: generateId(),
-            imageDataUrl: currentBatchImageDataUrl,
-            createdAt: Date.now(),
-            updatedAt: Date.now()
-          });
-        }
-        closeBatchModal();
-        renderAll();
-        showToast(`${targets.length}件のレシートをまとめて保存しました！`);
       });
 
       // 入出力モーダル
-      el.navExport.addEventListener("click", () => {
-        el.autosaveCountBadge.textContent = `${receipts.length}件保存中`;
-        el.modalExport.classList.remove("hidden");
-      });
       el.btnExportClose.addEventListener("click", () => el.modalExport.classList.add("hidden"));
-      el.modalExport.addEventListener("click", (e) => {
-        if (e.target === el.modalExport) el.modalExport.classList.add("hidden");
-      });
-      el.exportScopeGroup.addEventListener("click", (e) => {
-        const btn = e.target.closest(".export-scope-btn");
-        if (!btn) return;
-        exportPaymentScope = btn.dataset.scope;
-        el.exportScopeGroup.querySelectorAll(".export-scope-btn").forEach((b) => {
-          const active = b.dataset.scope === exportPaymentScope;
-          b.className = active
-            ? "export-scope-btn min-h-[40px] rounded-xl text-xs font-bold bg-forest-800 text-white transition"
-            : "export-scope-btn min-h-[40px] rounded-xl text-xs font-bold text-slate-600 transition";
+      document.querySelectorAll(".export-scope-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          exportScope = btn.dataset.scope;
+          document.querySelectorAll(".export-scope-btn").forEach((b) => {
+            const active = b.dataset.scope === exportScope;
+            b.className = active
+              ? "export-scope-btn min-h-[40px] rounded-xl text-xs font-bold bg-forest-800 text-white transition"
+              : "export-scope-btn min-h-[40px] rounded-xl text-xs font-bold text-slate-600 transition";
+          });
         });
       });
-      el.pdfLayoutGroup.addEventListener("click", (e) => {
-        const btn = e.target.closest(".pdf-layout-btn");
-        if (!btn) return;
-        pdfPerPage = Number(btn.dataset.perPage) || 4;
-        el.pdfLayoutGroup.querySelectorAll(".pdf-layout-btn").forEach((b) => {
-          const active = Number(b.dataset.perPage) === pdfPerPage;
-          b.className = active
-            ? "pdf-layout-btn min-h-[44px] px-3 rounded-xl border border-forest-800 bg-forest-50 text-xs font-bold text-forest-900"
-            : "pdf-layout-btn min-h-[44px] px-3 rounded-xl border border-borderWarm bg-canvas text-xs font-bold text-slate-700";
+
+      document.querySelectorAll(".pdf-layout-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          pdfPerPage = Number(btn.dataset.perPage) || 4;
+          document.querySelectorAll(".pdf-layout-btn").forEach((b) => {
+            const active = Number(b.dataset.perPage) === pdfPerPage;
+            b.className = active
+              ? "pdf-layout-btn min-h-[44px] px-3 rounded-xl border border-forest-800 bg-forest-50 text-xs font-bold text-forest-900"
+              : "pdf-layout-btn min-h-[44px] px-3 rounded-xl border border-borderWarm bg-canvas text-xs font-bold text-slate-700";
+          });
         });
       });
-      el.btnDoExportCsv.addEventListener("click", exportCSV);
-      el.btnDoExportPdf.addEventListener("click", exportPDF);
-      el.btnDoBackupJson.addEventListener("click", exportBackupJSON);
+
+      el.btnDoExportCsv.addEventListener("click", exportCsvFile);
+      el.btnDoExportPdf.addEventListener("click", exportPdfPrintSheet);
+      el.btnDoBackupJson.addEventListener("click", exportJsonBackup);
       el.btnDoRestoreJson.addEventListener("click", () => {
         el.inputRestoreJson.value = "";
         el.inputRestoreJson.click();
       });
       el.inputRestoreJson.addEventListener("change", (e) => {
-        const file = e.target.files && e.target.files[0];
-        if (file) importBackupJSON(file);
+        const f = e.target.files && e.target.files[0];
+        if (f) importJsonBackup(f);
       });
 
       // 設定モーダル
       el.btnAccount.addEventListener("click", () => {
-        updateApiKeyStatusUI();
-        applyDockOffsetUI();
+        updateApiKeyUi();
+        applyDockOffsetUi();
         el.modalAccount.classList.remove("hidden");
       });
       el.btnAccountClose.addEventListener("click", () => el.modalAccount.classList.add("hidden"));
-      el.modalAccount.addEventListener("click", (e) => {
-        if (e.target === el.modalAccount) el.modalAccount.classList.add("hidden");
-      });
-      el.btnSaveApiKey.addEventListener("click", () => {
-        apiKey = el.fieldGeminiApiKey.value.trim();
-        cachedResolvedModels = null;
-        try {
+
+      el.btnSaveApikey.addEventListener("click", () => {
+        apiKey = el.fieldGeminiApikey.value.trim();
+        if (apiKey) {
           localStorage.setItem(API_KEY_STORAGE_KEY, apiKey);
-        } catch {
-          // ignore
+          showToast("Gemini APIキーを保存しました");
+        } else {
+          localStorage.removeItem(API_KEY_STORAGE_KEY);
+          showToast("APIキーを解除しました");
         }
-        updateApiKeyStatusUI();
-        showToast(apiKey ? "Gemini APIキーを保存しました" : "APIキーをクリアしました");
-      });
-      el.btnOptimizeExistingImages.addEventListener("click", optimizeExistingImages);
-      el.btnToggleDockOffset.addEventListener("click", () => {
-        dockOffsetEnabled = !dockOffsetEnabled;
-        try {
-          localStorage.setItem(DOCK_OFFSET_STORAGE_KEY, dockOffsetEnabled ? "1" : "0");
-        } catch {
-          // ignore
-        }
-        applyDockOffsetUI();
-        showToast(`下部バー回避スペースを${dockOffsetEnabled ? "ON" : "OFF"}にしました`);
+        updateApiKeyUi();
       });
 
-      // 画像拡大＆ローディングキャンセル
+      el.btnOptimizeExistingImages.addEventListener("click", optimizeExistingImages);
+
+      el.btnToggleDockOffset.addEventListener("click", () => {
+        dockOffsetEnabled = !dockOffsetEnabled;
+        localStorage.setItem(DOCK_OFFSET_STORAGE_KEY, dockOffsetEnabled ? "1" : "0");
+        applyDockOffsetUi();
+      });
+
+      // 画像拡大・ローディングキャンセル
       el.btnZoomClose.addEventListener("click", () => el.modalImageZoom.classList.add("hidden"));
       el.modalImageZoom.addEventListener("click", (e) => {
         if (e.target === el.modalImageZoom) el.modalImageZoom.classList.add("hidden");
       });
+
       el.btnCancelLoading.addEventListener("click", () => {
         if (activeAbortController) {
           activeAbortController.abort("USER_ABORT");
+          activeAbortController = null;
         }
         setLoading(false);
-        showToast("手動入力に切り替えました", "info");
+        openEditorModal({ imageDataUrl: currentEditorStorageImage });
+        showToast("読み取りをキャンセルしました。手動で入力できます", "warn");
       });
     }
 
-    // =========================================================================
-    // 15. アプリ起動
-    // =========================================================================
-    window.addEventListener("DOMContentLoaded", async () => {
-      initCategorySelects();
-      applyDockOffsetUI();
-      updateApiKeyStatusUI();
-      setupEventListeners();
-      checkAndRenderDraftBanner();
-      try {
-        await loadAllReceiptsFromDB();
-        renderAll();
-      } catch (err) {
-        showToast("データベースの読み込みに失敗しました", "error");
+    async function initApp() {
+      populateCategorySelects();
+      apiKey = (localStorage.getItem(API_KEY_STORAGE_KEY) || "").trim();
+      const savedDock = localStorage.getItem(DOCK_OFFSET_STORAGE_KEY);
+      dockOffsetEnabled = savedDock === null ? true : savedDock === "1";
+
+      applyDockOffsetUi();
+      updateApiKeyUi();
+      bindEvents();
+
+      const loaded = await loadAllReceiptsFromDB();
+      receipts = loaded.map(normalizeReceiptRecord).filter(Boolean);
+
+      const recovered = await recoverLegacyDataIfAny();
+      if (recovered > 0) {
+        showToast(`以前のレシート ${recovered}件 を自動復旧しました！`);
       }
-    });
+
+      updateApiKeyUi();
+      updateDraftBanner();
+      refreshAllViews();
+    }
+
+    window.addEventListener("DOMContentLoaded", initApp);
   </script>
 </body>
 </html>
