@@ -35,12 +35,41 @@
     .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
     body.netlify-dock-offset #bottom-dock { bottom: 3.5rem; }
     body.netlify-dock-offset main { padding-bottom: 9.5rem; }
+    @page {
+      size: A4 portrait;
+      margin: 10mm;
+    }
     @media print {
-      body * { visibility: hidden; }
-      #print-area, #print-area * { visibility: visible; }
-      #print-area { position: fixed; inset: 0; background: #fff; padding: 12mm; }
-      .print-page { page-break-after: always; }
-      .print-page:last-child { page-break-after: auto; }
+      html, body {
+        background: #fff !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        height: auto !important;
+        overflow: visible !important;
+      }
+      body > *:not(#print-area) {
+        display: none !important;
+      }
+      #print-area {
+        display: block !important;
+        position: static !important;
+        width: 100% !important;
+        background: #fff !important;
+        padding: 0 !important;
+      }
+      .print-page {
+        display: flex !important;
+        flex-direction: column !important;
+        height: 274mm !important;
+        box-sizing: border-box !important;
+        break-after: page;
+        page-break-after: always;
+        overflow: hidden !important;
+      }
+      .print-page:last-child {
+        break-after: auto;
+        page-break-after: auto;
+      }
     }
   </style>
 </head>
@@ -565,19 +594,15 @@
         <div class="rounded-2xl bg-canvas border border-borderWarm p-4 space-y-2.5">
           <div>
             <p class="text-sm font-extrabold text-slate-900">税理士・会計ソフト用 CSV</p>
-            <p class="text-xs text-slate-500 mt-0.5">Excelで文字化けしないUTF-8（BOM付き）形式で出力します。</p>
+            <p class="text-xs text-slate-500 mt-0.5">Excelで文字化けしないUTF-8（BOM付き）形式で支払区分ごとに書き出します。</p>
           </div>
-          <button id="btn-do-export-csv" type="button"
-            class="w-full min-h-[46px] rounded-xl bg-forest-800 hover:bg-forest-900 text-white text-sm font-extrabold shadow-xs transition">
-            CSVを書き出す
-          </button>
-          <div class="grid grid-cols-2 gap-2 pt-1">
+          <div class="grid grid-cols-2 gap-2 pt-0.5">
             <button id="btn-do-export-csv-cash" type="button"
-              class="min-h-[42px] px-3 rounded-xl bg-surface hover:bg-emerald-50 border border-emerald-200 text-xs font-extrabold text-emerald-900 transition">
+              class="min-h-[46px] px-3 rounded-xl bg-forest-800 hover:bg-forest-900 text-white text-xs font-extrabold shadow-xs transition">
               💵 現金・QRのみCSV
             </button>
             <button id="btn-do-export-csv-card" type="button"
-              class="min-h-[42px] px-3 rounded-xl bg-surface hover:bg-indigo-50 border border-indigo-200 text-xs font-extrabold text-indigo-900 transition">
+              class="min-h-[46px] px-3 rounded-xl bg-surface hover:bg-indigo-50 border border-indigo-200 text-xs font-extrabold text-indigo-900 transition">
               💳 カードのみCSV
             </button>
           </div>
@@ -933,7 +958,6 @@
 
       modalExport: document.getElementById("modal-export"),
       btnExportClose: document.getElementById("btn-export-close"),
-      btnDoExportCsv: document.getElementById("btn-do-export-csv"),
       btnDoExportCsvCash: document.getElementById("btn-do-export-csv-cash"),
       btnDoExportCsvCard: document.getElementById("btn-do-export-csv-card"),
       btnDoExportPdf: document.getElementById("btn-do-export-pdf"),
@@ -944,8 +968,8 @@
       modalAccount: document.getElementById("modal-account"),
       btnAccountClose: document.getElementById("btn-account-close"),
       fieldGeminiApikey: document.getElementById("field-gemini-apikey"),
-      btnSaveApikey: document.getElementById("btn-save-apikey"),
       apikeyStatusBadge: document.getElementById("apikey-status-badge"),
+      btnSaveApikey: document.getElementById("btn-save-apikey"),
       storageUsageText: document.getElementById("storage-usage-text"),
       btnOptimizeExistingImages: document.getElementById("btn-optimize-existing-images"),
       btnToggleDockOffset: document.getElementById("btn-toggle-dock-offset"),
@@ -958,12 +982,13 @@
       loadingTitle: document.getElementById("loading-title"),
       loadingSubtitle: document.getElementById("loading-subtitle"),
       btnCancelLoading: document.getElementById("btn-cancel-loading"),
+
       toastContainer: document.getElementById("toast-container"),
       printArea: document.getElementById("print-area")
     };
 
     // =========================================================================
-    // 4. ユーティリティ
+    // 4. ユーティリティ関数
     // =========================================================================
     function escapeHtml(str) {
       if (str === null || str === undefined) return "";
@@ -2734,33 +2759,35 @@
         pages.push(targets.slice(i, i + pdfPerPage));
       }
 
-      const gridCols = pdfPerPage === 2 ? "grid-template-columns: 1fr 1fr;" : "grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr;";
-      const imgMaxH = pdfPerPage === 2 ? "160mm" : "82mm";
+      const gridCols = pdfPerPage === 2
+        ? "grid-template-columns: 1fr 1fr; grid-template-rows: 1fr;"
+        : "grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr;";
+      const imgMaxH = pdfPerPage === 2 ? "225mm" : "102mm";
 
       el.printArea.innerHTML = pages
         .map((chunk, pIdx) => {
           const cards = chunk
             .map((r) => {
               const imgTag = r.imageDataUrl
-                ? `<img src="${escapeHtml(r.imageDataUrl)}" style="max-height:${imgMaxH}; max-width:100%; object-fit:contain; margin:0 auto; display:block;" />`
+                ? `<img src="${escapeHtml(r.imageDataUrl)}" style="max-height:${imgMaxH}; max-width:100%; width:auto; height:auto; object-fit:contain; margin:0 auto; display:block;" />`
                 : `<div style="height:60mm; display:flex; align-items:center; justify-content:center; color:#94a3b8; font-size:12px;">（レシート画像なし・出金伝票記録）</div>`;
-              return `<div style="border:1px solid #cbd5e1; border-radius:8px; padding:8px; display:flex; flex-direction:column; justify-content:space-between;">
-                <div style="font-size:11px; line-height:1.4; border-bottom:1px solid #e2e8f0; padding-bottom:4px; margin-bottom:6px;">
+              return `<div style="border:1px solid #cbd5e1; border-radius:8px; padding:8px; display:flex; flex-direction:column; justify-content:space-between; overflow:hidden; min-height:0;">
+                <div style="font-size:10.5px; line-height:1.35; border-bottom:1px solid #e2e8f0; padding-bottom:4px; margin-bottom:6px; flex-shrink:0;">
                   <strong>${escapeHtml(r.date)}</strong> ｜ <strong>${formatYen(r.amount)}</strong>（${escapeHtml(r.taxRate)}）<br/>
                   ${escapeHtml(r.store || "店名未入力")} ［${escapeHtml(r.category)} / ${escapeHtml(r.paymentMethod)}］
                   ${r.invoiceNumber ? `<br/>登録番号: ${escapeHtml(r.invoiceNumber)}` : ""}
                 </div>
-                <div style="flex:1; display:flex; align-items:center; justify-content:center; overflow:hidden;">${imgTag}</div>
+                <div style="flex:1; min-height:0; display:flex; align-items:center; justify-content:center; overflow:hidden;">${imgTag}</div>
               </div>`;
             })
             .join("");
 
-          return `<div class="print-page" style="height:265mm; display:flex; flex-direction:column;">
+          return `<div class="print-page">
             <div style="display:flex; justify-content:space-between; font-size:11px; color:#475569; margin-bottom:6px;">
               <span>領収書貼付台紙（${escapeHtml(selectedMonth === "ALL" ? "全期間" : selectedMonth)}）</span>
               <span>${pIdx + 1} / ${pages.length} ページ</span>
             </div>
-            <div style="flex:1; display:grid; gap:8px; ${gridCols}">${cards}</div>
+            <div style="flex:1; min-height:0; display:grid; gap:8px; ${gridCols}">${cards}</div>
           </div>`;
         })
         .join("");
@@ -2769,7 +2796,7 @@
       setTimeout(() => {
         window.print();
         el.printArea.classList.add("hidden");
-      }, 200);
+      }, 250);
     }
 
     function exportJsonBackup() {
@@ -3226,9 +3253,8 @@
           });
         });
       });
-      el.btnDoExportCsv.addEventListener("click", () => exportCsvFile(null, "receipts"));
-      el.btnDoExportCsvCash.addEventListener("click", () => exportCsvFile("CASH_QR", "receipts_cash_qr"));
-      el.btnDoExportCsvCard.addEventListener("click", () => exportCsvFile("CARD", "receipts_card"));
+      if (el.btnDoExportCsvCash) el.btnDoExportCsvCash.addEventListener("click", () => exportCsvFile("CASH_QR", "receipts_cash_qr"));
+      if (el.btnDoExportCsvCard) el.btnDoExportCsvCard.addEventListener("click", () => exportCsvFile("CARD", "receipts_card"));
       el.btnDoExportPdf.addEventListener("click", exportPdfPrintSheet);
       el.btnDoBackupJson.addEventListener("click", exportJsonBackup);
       el.btnDoRestoreJson.addEventListener("click", () => {
