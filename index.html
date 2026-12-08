@@ -190,6 +190,12 @@
           <div class="flex items-center gap-2">
             <select id="category-filter"
               class="flex-1 sm:w-44 min-h-[42px] px-3 py-2 rounded-xl bg-canvas border border-borderWarm text-xs sm:text-sm font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-forest-600/25 focus:border-forest-600"></select>
+            <select id="sort-order-select" aria-label="並び順"
+              class="min-h-[42px] px-2.5 py-2 rounded-xl bg-canvas border border-borderWarm text-xs font-extrabold text-slate-700 focus:outline-none focus:ring-2 focus:ring-forest-600/25 focus:border-forest-600 shrink-0">
+              <option value="RECEIPT_DATE">📅 レシート日付順</option>
+              <option value="SCANNED_DESC">🕒 読んだ順（新しい順）</option>
+              <option value="SCANNED_ASC">🕒 読んだ順（古い順）</option>
+            </select>
             <div class="flex items-center p-1 rounded-xl bg-canvas border border-borderWarm shrink-0">
               <button id="btn-view-table" type="button" class="min-h-[34px] px-2.5 rounded-xl text-xs font-bold flex items-center gap-1 text-slate-600 hover:text-slate-900 transition">表</button>
               <button id="btn-view-card" type="button" class="min-h-[34px] px-2.5 rounded-xl text-xs font-bold flex items-center gap-1 bg-forest-800 text-white shadow-2xs transition">カード</button>
@@ -767,6 +773,7 @@
     let selectedTripTag = "ALL";
     let selectedCategoryFilter = "ALL";
     let searchQuery = "";
+    let sortOrderMode = "RECEIPT_DATE";
     let listViewMode = "card";
     let exportScope = "ALL";
     let pdfPerPage = 4;
@@ -838,6 +845,7 @@
       tripTagPills: document.getElementById("trip-tag-pills"),
       searchInput: document.getElementById("search-input"),
       categoryFilter: document.getElementById("category-filter"),
+      sortOrderSelect: document.getElementById("sort-order-select"),
       btnViewTable: document.getElementById("btn-view-table"),
       btnViewCard: document.getElementById("btn-view-card"),
       emptyState: document.getElementById("empty-state"),
@@ -1733,8 +1741,18 @@
     // =========================================================================
     function getSortedReceipts() {
       return [...receipts].sort((a, b) => {
-        if (a.date !== b.date) return b.date.localeCompare(a.date);
-        return (b.createdAt || 0) - (a.createdAt || 0);
+        const aSeq = Number(a.createdAt) || 0;
+        const bSeq = Number(b.createdAt) || 0;
+        if (sortOrderMode === "SCANNED_DESC") {
+          if (bSeq !== aSeq) return bSeq - aSeq;
+          return String(b.date || "").localeCompare(String(a.date || ""));
+        }
+        if (sortOrderMode === "SCANNED_ASC") {
+          if (aSeq !== bSeq) return aSeq - bSeq;
+          return String(a.date || "").localeCompare(String(b.date || ""));
+        }
+        if (a.date !== b.date) return String(b.date || "").localeCompare(String(a.date || ""));
+        return bSeq - aSeq;
       });
     }
 
@@ -2948,6 +2966,20 @@
         selectedCategoryFilter = el.categoryFilter.value;
         renderReceiptList();
       });
+
+      if (el.sortOrderSelect) {
+        el.sortOrderSelect.value = sortOrderMode;
+        el.sortOrderSelect.addEventListener("change", () => {
+          sortOrderMode = el.sortOrderSelect.value;
+          renderReceiptList();
+          const labelMap = {
+            RECEIPT_DATE: "レシート日付順に並べ替えました",
+            SCANNED_DESC: "読んだ順（新しい順）に並べ替えました",
+            SCANNED_ASC: "読んだ順（古い順）に並べ替えました"
+          };
+          showToast(labelMap[sortOrderMode] || "並び順を変更しました");
+        });
+      }
 
       el.btnViewCard.addEventListener("click", () => {
         listViewMode = "card";
