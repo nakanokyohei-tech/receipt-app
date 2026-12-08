@@ -378,7 +378,7 @@
                   AIで再読み取り
                 </button>
               </div>
-              <p id="ai-scan-hint" class="text-[11px] text-slate-500">高精細でAI読み取り後、保存用は自動で軽量圧縮されます</p>
+              <p id="ai-scan-hint" class="text-[11px] text-slate-500">高速AI読み取り後、保存用は自動で軽量圧縮されます</p>
             </div>
           </div>
           <p id="ai-error-detail" class="hidden rounded-xl bg-rose-50 border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-700 break-words"></p>
@@ -773,7 +773,7 @@
     const API_KEY_STORAGE_KEY = "receipt_manager_gemini_api_key_v1";
     const DOCK_OFFSET_STORAGE_KEY = "receipt_manager_dock_offset_v1";
 
-    // 保存用写真の軽量化パラメータ（AI読み取りは1280px高精細で実行し、保存時に720pxへ軽量圧縮）
+    // 保存用写真の軽量化パラメータ（AI読み取りは1024pxで実行し、保存時に720pxへ軽量圧縮）
     const STORAGE_IMAGE_MAX_DIM = 720;
     const STORAGE_IMAGE_QUALITY = 0.56;
 
@@ -1441,9 +1441,9 @@
     }
 
     // =========================================================
-    // 6. 高速画像圧縮（AI用高精細＋保存用軽量圧縮）＆Gemini API
+    // 6. 高速画像圧縮（1024px高速OCR＋720px軽量保存）＆Gemini API
     // =========================================================
-    function compressImageSource(srcUrl, maxDimension = 1280, quality = 0.80, revokeAfter = false) {
+    function compressImageSource(srcUrl, maxDimension = 1024, quality = 0.72, revokeAfter = false) {
       return new Promise((resolve, reject) => {
         const img = new Image();
         img.onerror = () => {
@@ -1476,7 +1476,7 @@
       });
     }
 
-    function compressImageFile(file, maxDimension = 1280, quality = 0.80) {
+    function compressImageFile(file, maxDimension = 1024, quality = 0.72) {
       const objectUrl = URL.createObjectURL(file);
       return compressImageSource(objectUrl, maxDimension, quality, true);
     }
@@ -1522,7 +1522,7 @@
       }
     }
 
-    async function fetchWithTimeout(url, options, timeoutMs = 25000) {
+    async function fetchWithTimeout(url, options, timeoutMs = 13000) {
       const controller = new AbortController();
       activeAbortController = controller;
       const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -1546,7 +1546,7 @@
       }
 
       const listUrl = `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`;
-      const res = await fetchWithTimeout(listUrl, { method: "GET" }, 10000);
+      const res = await fetchWithTimeout(listUrl, { method: "GET" }, 8000);
       if (!res.ok) {
         let msg = "";
         try {
@@ -1569,7 +1569,6 @@
             !/embedding|aqa|imagen|veo|tts|audio|2\.5-flash-lite|2\.0-flash|pro-vision/i.test(name)
         );
 
-      // GA安定＆thinkingBudget:0で2秒爆速応答できる gemini-2.5-flash（通常版）を最優先
       const scoreModel = (name) => {
         const lower = name.toLowerCase();
         if (lower === "models/gemini-2.5-flash") return 130;
@@ -1600,11 +1599,11 @@
       const prompt = `領収書/レシート画像から正確に読み取りJSONのみ出力。複数枚並びも全件receipts配列へ。
 {"receipts":[{"date":"YYYY-MM-DD(不明年は今年,読めない場合${getTodayString()})","storeName":"店名・支払先","amount":税込合計整数(外貨は概算円整数),"isForeignCurrency":外貨ならtrue,"originalCurrency":"JPY/USD/EUR/KRW等","originalAmount":"外貨元金額(円なら空)","paymentGroup":"CARD/CASH_QR/TAX","paymentMethod":"クレジットカード/現金/PayPay/QR決済/電子マネー/銀行振込/口座振替/納付書・税金/その他","accountCategory":"${ACCOUNT_CATEGORIES.join("/")}","taxRate":"10%/8%/混在/非課税","invoiceNumber":"T+13桁または空","memo":"主な品目15字以内"}]}`;
 
-      // モデル世代に合わせた最短思考設定（2.5系はthinkingBudget:0、3系はthinkingLevel:"minimal"）
       const buildPayload = (cleanModelPath, useMinimalThinking) => {
         const generationConfig = {
           responseMimeType: "application/json",
           temperature: 0.0,
+          maxOutputTokens: 1024,
         };
         if (useMinimalThinking) {
           if (/gemini-3/i.test(cleanModelPath)) {
@@ -1650,7 +1649,7 @@
       };
 
       let lastError = null;
-      const candidates = models.slice(0, 4);
+      const candidates = models.slice(0, 3);
 
       for (const modelName of candidates) {
         const cleanModelPath = modelName.startsWith("models/") ? modelName : `models/${modelName}`;
@@ -1660,6 +1659,7 @@
 
         for (const useMinimalThinking of tryModes) {
           try {
+            // 1モデルあたり13秒で打ち切り、応答が遅い場合は即座に次のモデルへ自動切り替え
             const response = await fetchWithTimeout(
               endpoint,
               {
@@ -1667,7 +1667,7 @@
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify(buildPayload(cleanModelPath, useMinimalThinking)),
               },
-              25000
+              13000
             );
 
             if (response.ok) {
@@ -1698,7 +1698,8 @@
             throw new Error(`AI読み取りエラー (${response.status}): ${serverMsg || "通信を確認してください"}`);
           } catch (err) {
             if (err.name === "AbortError") {
-              throw new Error("読み取りがタイムアウトしました（25秒）。再試行するか手動入力してください。");
+              lastError = new Error("サーバー応答が混み合っています（タイムアウト）。再試行するか手動入力してください。");
+              break;
             }
             lastError = err;
             if (!useMinimalThinking) break;
@@ -2595,8 +2596,8 @@
       if (!file) return;
       setLoading(true, "AIが高速読み取り中...", "約2〜4秒で完了します");
       try {
-        // クッキリ文字が読める1280px・高画質でOCR実行
-        const ocrImageUrl = await compressImageFile(file, 1280, 0.80);
+        // 1024px・画質0.72（Geminiのタイル分割数を抑えて爆速＆高精細を両立）
+        const ocrImageUrl = await compressImageFile(file, 1024, 0.72);
         // 保存用は容量を1/4に抑える720pxへ軽量圧縮
         const storageImageUrl = await compressImageSource(
           ocrImageUrl,
