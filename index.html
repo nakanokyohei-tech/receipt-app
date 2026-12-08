@@ -1521,7 +1521,7 @@
       }
     }
 
-    async function fetchWithTimeout(url, options, timeoutMs = 15000) {
+    async function fetchWithTimeout(url, options, timeoutMs = 35000) {
       const controller = new AbortController();
       activeAbortController = controller;
       const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -1590,23 +1590,22 @@
 
       const models = await resolveAvailableModels();
 
-      const prompt = `日本および海外のレシート・領収書・税金納付書の画像から項目を抽出してください。
-画像内にレシートが1枚だけ写っている場合も、机に複数枚（2〜6枚）並べて写っている場合も、写っているすべてのレシートを漏れなく次のJSON形式のみで返してください（マークダウンや説明文は不要）。
+      const prompt = `日本・海外のレシート/領収書/納付書画像から全件を抽出し、次のJSONのみ返してください（説明不要）。1枚でも複数枚並びでも全件をreceipts配列に入れてください。
 {
   "receipts": [
     {
-      "date": "YYYY-MM-DD（不明な年は今年、読めない場合は${getTodayString()}）",
-      "storeName": "店舗名・支払先・自治体名",
-      "amount": 日本円の税込合計金額の整数（カンマなし。外貨レシートの場合は概算の日本円換算整数を入れる）,
-      "isForeignCurrency": 日本円以外（USD/EUR/KRW/GBP等の外貨）ならtrue、日本円ならfalse,
-      "originalCurrency": "JPY、USD、EUR、KRW、TWD、GBP等の通貨コード",
-      "originalAmount": "外貨の場合のみ元の合計金額文字列（例: 25.50）。日本円なら空文字",
-      "paymentGroup": "クレカはCARD、現金・PayPay・電子マネーはCASH_QR、税金・国保・年金納付書はTAX",
-      "paymentMethod": "クレジットカード、現金、PayPay、QR決済、電子マネー、銀行振込、口座振替、納付書・税金、その他のいずれか",
-      "accountCategory": "${ACCOUNT_CATEGORIES.join("、")}のいずれか（税金は租税公課）",
-      "taxRate": "10%、8%、混在、非課税のいずれか（海外・外貨レシートは日本の消費税対象外のため必ず非課税）",
-      "invoiceNumber": "Tから始まる13桁番号があれば記載、なければ空文字",
-      "memo": "主な品目を20文字以内で要約"
+      "date": "YYYY-MM-DD（不明年は今年、読めない場合は${getTodayString()}）",
+      "storeName": "店名・支払先",
+      "amount": 日本円の税込合計整数（外貨は概算円換算整数）,
+      "isForeignCurrency": 外貨ならtrue、日本円ならfalse,
+      "originalCurrency": "JPY/USD/EUR/KRW等",
+      "originalAmount": "外貨時のみ元金額文字列、日本円は空文字",
+      "paymentGroup": "CARD / CASH_QR / TAX",
+      "paymentMethod": "クレジットカード/現金/PayPay/QR決済/電子マネー/銀行振込/口座振替/納付書・税金/その他",
+      "accountCategory": "${ACCOUNT_CATEGORIES.join("/")}",
+      "taxRate": "10%/8%/混在/非課税（外貨は必ず非課税）",
+      "invoiceNumber": "T+13桁があれば記載、なければ空文字",
+      "memo": "品目要約20文字以内"
     }
   ]
 }`;
@@ -1675,7 +1674,7 @@
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify(buildPayload(disableThinking)),
               },
-              15000
+              35000
             );
 
             if (response.ok) {
@@ -1707,7 +1706,7 @@
             throw new Error(`AI読み取りエラー (${response.status}): ${serverMsg || "通信を確認してください"}`);
           } catch (err) {
             if (err.name === "AbortError") {
-              throw new Error("読み取りがタイムアウトしました（15秒）。手動入力するか再試行してください。");
+              throw new Error("読み取りがタイムアウトしました（35秒）。枚数を2〜3枚に減らすか手動入力してください。");
             }
             lastError = err;
             if (!disableThinking) break;
@@ -2601,10 +2600,10 @@
 
     async function handleCapturedImageFile(file, openNewModal = true) {
       if (!file) return;
-      setLoading(true, "AIが爆速読み取り中...", "1枚でも複数枚まとめ撮りでも自動で判定します");
+      setLoading(true, "AIが読み取り中...", "1枚は約2〜5秒、複数枚まとめ撮りは10〜20秒ほどかかります");
       try {
-        // 複数枚並べても文字がくっきり読める1280pxでOCR実行
-        const ocrImageUrl = await compressImageFile(file, 1280, 0.78);
+        // 複数枚でも文字が読めて送信も軽い1080pxでOCR実行
+        const ocrImageUrl = await compressImageFile(file, 1080, 0.72);
         // 保存用は容量を1/4に抑える720pxへ軽量圧縮
         const storageImageUrl = await compressImageSource(
           ocrImageUrl,
