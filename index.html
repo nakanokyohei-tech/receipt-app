@@ -132,7 +132,7 @@
             <h1 class="text-sm sm:text-base font-extrabold text-slate-900 truncate">レシート帳</h1>
             <span id="sync-dot" class="w-2 h-2 rounded-full bg-sky-500 shrink-0"></span>
           </div>
-          <p id="sync-status-text" class="text-[11px] font-medium text-slate-500 truncate">ローカル自動保存モード</p>
+          <p id="sync-status-text" class="text-[11px] font-medium text-slate-500 truncate">大容量DB自動保存モード</p>
         </div>
       </div>
 
@@ -377,7 +377,7 @@
                   AIで再読み取り
                 </button>
               </div>
-              <p id="ai-scan-hint" class="text-[11px] text-slate-500">画像を選ぶとAIが自動で項目を読み取ります</p>
+              <p id="ai-scan-hint" class="text-[11px] text-slate-500">高精細でAI読み取り後、保存用は自動で軽量圧縮されます</p>
             </div>
           </div>
           <p id="ai-error-detail" class="hidden rounded-xl bg-rose-50 border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-700 break-words"></p>
@@ -601,10 +601,10 @@
         <div class="rounded-2xl bg-canvas border border-borderWarm p-4 space-y-2">
           <div class="flex items-center justify-between gap-2">
             <span class="text-xs font-bold text-slate-600">現在の保存モード</span>
-            <span id="account-mode-badge" class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-sky-100 text-sky-800">ローカル自動保存</span>
+            <span id="account-mode-badge" class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-sky-100 text-sky-800">大容量DB自動保存</span>
           </div>
           <p id="account-status-desc" class="text-xs text-slate-600 leading-relaxed">
-            レシートのデータと写真はこの端末のブラウザ内に自動保存されます。他端末と共有する場合は「入出力」からJSON保存＆復元をご利用ください。
+            レシートのデータと写真は端末内の大容量データベース（IndexedDB）に自動圧縮・保存されます。数千枚でも余裕で保存でき、他端末と共有する場合は「入出力」からJSON保存＆復元をご利用ください。
           </p>
         </div>
 
@@ -625,6 +625,18 @@
               保存
             </button>
           </div>
+        </div>
+
+        <!-- 既存画像の軽量化ツール -->
+        <div class="pt-3 border-t border-borderWarm flex items-center justify-between gap-3">
+          <div class="min-w-0">
+            <p class="text-xs font-extrabold text-slate-800">保存済み画像の軽量圧縮</p>
+            <p id="storage-usage-text" class="text-[11px] text-slate-500 mt-0.5">既存の写真も軽量化してJSONバックアップを軽くします</p>
+          </div>
+          <button id="btn-optimize-existing-images" type="button"
+            class="min-h-[44px] px-3.5 rounded-xl bg-canvas hover:bg-forest-50 border border-borderWarm text-xs font-extrabold text-slate-800 shrink-0 transition">
+            軽量化する
+          </button>
         </div>
 
         <!-- 下部バー回避スペース -->
@@ -705,10 +717,16 @@
     // =========================================================
     // 1. 定数・ストレージキー定義
     // =========================================================
-    const LOCAL_STORAGE_KEY = "receipt_manager_local_v2";
-    const DRAFT_STORAGE_KEY = "receipt_manager_draft_v2";
+    const LEGACY_LOCAL_STORAGE_KEY = "receipt_manager_local_v2";
+    const IDB_NAME = "receipt_manager_idb_v1";
+    const IDB_STORE_RECEIPTS = "receipts";
+    const IDB_STORE_META = "meta";
     const API_KEY_STORAGE_KEY = "receipt_manager_gemini_api_key_v1";
     const DOCK_OFFSET_STORAGE_KEY = "receipt_manager_dock_offset_v1";
+
+    // 保存用写真の軽量化パラメータ（AI読み取りは1024pxで実行し、保存時に720pxへ軽量圧縮）
+    const STORAGE_IMAGE_MAX_DIM = 720;
+    const STORAGE_IMAGE_QUALITY = 0.56;
 
     const ACCOUNT_CATEGORIES = [
       "消耗品費",
@@ -811,6 +829,7 @@
 
     let cachedResolvedModels = null;
     let activeAbortController = null;
+    let idbInstance = null;
 
     const state = {
       receipts: [],
@@ -950,6 +969,8 @@
       fieldGeminiApiKey: document.getElementById("field-gemini-apikey"),
       btnSaveApiKey: document.getElementById("btn-save-apikey"),
       apiKeyStatusBadge: document.getElementById("apikey-status-badge"),
+      storageUsageText: document.getElementById("storage-usage-text"),
+      btnOptimizeExistingImages: document.getElementById("btn-optimize-existing-images"),
       btnToggleDockOffset: document.getElementById("btn-toggle-dock-offset"),
 
       modalImageZoom: document.getElementById("modal-image-zoom"),
@@ -1039,11 +1060,97 @@
     }
 
     // =========================================================
-    // 5. ローカル保存＆クラウド同期（Firebase任意対応）
+    // 5. 大容量ローカルDB（IndexedDB）＆クラウド同期
     // =========================================================
-    function loadFromLocal() {
+    function openReceiptDatabase() {
+      if (idbInstance) return Promise.resolve(idbInstance);
+      return new Promise((resolve, reject) => {
+        if (typeof indexedDB === "undefined") {
+          reject(new Error("IndexedDB not supported"));
+          return;
+        }
+        const request = indexedDB.open(IDB_NAME, 1);
+        request.onupgradeneeded = (event) => {
+          const db = event.target.result;
+          if (!db.objectStoreNames.contains(IDB_STORE_RECEIPTS)) {
+            db.createObjectStore(IDB_STORE_RECEIPTS, { keyPath: "id" });
+          }
+          if (!db.objectStoreNames.contains(IDB_STORE_META)) {
+            db.createObjectStore(IDB_STORE_META, { keyPath: "key" });
+          }
+        };
+        request.onsuccess = (event) => {
+          idbInstance = event.target.result;
+          resolve(idbInstance);
+        };
+        request.onerror = () => reject(request.error || new Error("IndexedDB open error"));
+      });
+    }
+
+    async function idbGetAllReceipts() {
+      const db = await openReceiptDatabase();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(IDB_STORE_RECEIPTS, "readonly");
+        const store = tx.objectStore(IDB_STORE_RECEIPTS);
+        const req = store.getAll();
+        req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []);
+        req.onerror = () => reject(req.error);
+      });
+    }
+
+    async function idbPutReceipt(record) {
+      const db = await openReceiptDatabase();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(IDB_STORE_RECEIPTS, "readwrite");
+        const store = tx.objectStore(IDB_STORE_RECEIPTS);
+        const req = store.put(record);
+        req.onsuccess = () => resolve();
+        req.onerror = () => reject(req.error);
+      });
+    }
+
+    async function idbDeleteReceipt(id) {
+      const db = await openReceiptDatabase();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(IDB_STORE_RECEIPTS, "readwrite");
+        const store = tx.objectStore(IDB_STORE_RECEIPTS);
+        const req = store.delete(id);
+        req.onsuccess = () => resolve();
+        req.onerror = () => reject(req.error);
+      });
+    }
+
+    async function idbGetMeta(key) {
       try {
-        const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
+        const db = await openReceiptDatabase();
+        return await new Promise((resolve) => {
+          const tx = db.transaction(IDB_STORE_META, "readonly");
+          const req = tx.objectStore(IDB_STORE_META).get(key);
+          req.onsuccess = () => resolve(req.result ? req.result.value : null);
+          req.onerror = () => resolve(null);
+        });
+      } catch {
+        return null;
+      }
+    }
+
+    async function idbSetMeta(key, value) {
+      try {
+        const db = await openReceiptDatabase();
+        await new Promise((resolve) => {
+          const tx = db.transaction(IDB_STORE_META, "readwrite");
+          tx.objectStore(IDB_STORE_META).put({ key, value });
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => resolve();
+        });
+      } catch {
+        // ignore
+      }
+    }
+
+    function loadLegacyLocalStorage() {
+      try {
+        const raw = localStorage.getItem(LEGACY_LOCAL_STORAGE_KEY);
         if (!raw) return [];
         const parsed = JSON.parse(raw);
         if (!Array.isArray(parsed)) return [];
@@ -1057,17 +1164,55 @@
       }
     }
 
-    function saveToLocal() {
+    async function loadFromStorageWithMigration() {
       try {
-        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(state.receipts));
-      } catch {
-        showToast("端末の保存容量がいっぱいです。JSONでバックアップしてください", "error");
+        const idbItems = await idbGetAllReceipts();
+        const legacyItems = loadLegacyLocalStorage();
+
+        if (legacyItems.length > 0) {
+          const existingIds = new Set(idbItems.map((r) => r.id));
+          for (const item of legacyItems) {
+            if (!existingIds.has(item.id)) {
+              await idbPutReceipt(item);
+              idbItems.push(item);
+            }
+          }
+          try {
+            localStorage.removeItem(LEGACY_LOCAL_STORAGE_KEY);
+          } catch {
+            // ignore
+          }
+          showToast(`${legacyItems.length}件のデータを大容量DBへ自動移行しました`, "info");
+        }
+
+        return idbItems.map((item) => ({
+          ...item,
+          expenseScope: normalizeScope(item.expenseScope),
+          tripTag: String(item.tripTag || "").trim(),
+        }));
+      } catch (err) {
+        console.warn("IndexedDB fallback to localStorage:", err);
+        return loadLegacyLocalStorage();
       }
-      updateAutoSaveUI();
+    }
+
+    function estimateTotalImageSizeKB() {
+      let totalBytes = 0;
+      for (const r of state.receipts) {
+        if (r.imageDataUrl) {
+          totalBytes += Math.round((r.imageDataUrl.length * 3) / 4);
+        }
+      }
+      return Math.round(totalBytes / 1024);
     }
 
     function updateAutoSaveUI() {
-      el.autosaveCountBadge.textContent = `${state.receipts.length}件保存中`;
+      const totalKB = estimateTotalImageSizeKB();
+      const sizeLabel = totalKB >= 1024 ? `${(totalKB / 1024).toFixed(1)}MB` : `${totalKB}KB`;
+      el.autosaveCountBadge.textContent = `${state.receipts.length}件保存中 (${sizeLabel})`;
+      if (el.storageUsageText) {
+        el.storageUsageText.textContent = `現在の保存容量: ${state.receipts.length}件 / 約${sizeLabel}（大容量DB稼働中）`;
+      }
     }
 
     async function saveReceiptRecord(record) {
@@ -1082,7 +1227,18 @@
       } else {
         state.receipts.unshift(normalizedRecord);
       }
-      saveToLocal();
+
+      try {
+        await idbPutReceipt(normalizedRecord);
+      } catch {
+        try {
+          localStorage.setItem(LEGACY_LOCAL_STORAGE_KEY, JSON.stringify(state.receipts));
+        } catch {
+          showToast("端末の空き容量が不足しています。JSONバックアップ後に整理してください", "error");
+        }
+      }
+
+      updateAutoSaveUI();
       renderAll();
 
       if (state.firebaseReady && state.db && state.user) {
@@ -1117,7 +1273,16 @@
 
     async function deleteReceiptRecord(id) {
       state.receipts = state.receipts.filter((r) => r.id !== id);
-      saveToLocal();
+      try {
+        await idbDeleteReceipt(id);
+      } catch {
+        try {
+          localStorage.setItem(LEGACY_LOCAL_STORAGE_KEY, JSON.stringify(state.receipts));
+        } catch {
+          // ignore
+        }
+      }
+      updateAutoSaveUI();
       renderAll();
 
       if (state.firebaseReady && state.db && state.user) {
@@ -1131,8 +1296,9 @@
     }
 
     async function initFirebase() {
-      state.receipts = loadFromLocal();
+      state.receipts = await loadFromStorageWithMigration();
       renderAll();
+      await checkAndRenderDraftBanner();
 
       if (typeof __firebase_config === "undefined" || !__firebase_config) {
         setSyncStatus("LOCAL");
@@ -1164,7 +1330,7 @@
         const colRef = collection(state.db, "artifacts", state.appId, "users", state.user.uid, "receipts");
         state.unsubscribeSnapshot = onSnapshot(
           colRef,
-          (snapshot) => {
+          async (snapshot) => {
             const cloudItems = [];
             snapshot.forEach((docSnap) => {
               const data = docSnap.data();
@@ -1172,11 +1338,15 @@
                 id: docSnap.id,
                 ...data,
                 expenseScope: normalizeScope(data.expenseScope),
+                tripTag: String(data.tripTag || "").trim(),
               });
             });
             if (cloudItems.length > 0) {
               state.receipts = cloudItems;
-              saveToLocal();
+              for (const item of cloudItems) {
+                await idbPutReceipt(item).catch(() => {});
+              }
+              updateAutoSaveUI();
               renderAll();
             }
           },
@@ -1200,26 +1370,25 @@
         el.accountStatusDesc.textContent = "クラウドにリアルタイム同期されています。同じアカウントで開くとPCでも同じデータが見られます。";
       } else {
         el.syncDot.className = "w-2 h-2 rounded-full bg-sky-500 shrink-0";
-        el.syncStatusText.textContent = "ローカル自動保存モード";
-        el.accountModeBadge.textContent = "ローカル自動保存";
+        el.syncStatusText.textContent = "大容量DB自動保存モード";
+        el.accountModeBadge.textContent = "大容量DB自動保存";
         el.accountModeBadge.className = "px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-sky-100 text-sky-800";
-        el.accountStatusDesc.textContent = "レシートのデータと写真はこの端末のブラウザ内に自動保存されます。他端末と共有する場合は「入出力」からJSON保存＆復元をご利用ください。";
+        el.accountStatusDesc.textContent = "レシートのデータと写真は端末内の大容量データベース（IndexedDB）に自動圧縮・保存されます。数千枚でも余裕で保存でき、他端末と共有する場合は「入出力」からJSON保存＆復元をご利用ください。";
       }
     }
 
     // =========================================================
-    // 6. 高速画像圧縮＆Gemini API（ListModels自動検出＋海外外貨判定）
+    // 6. 高速画像圧縮（AI用高精細＋保存用軽量圧縮）＆Gemini API
     // =========================================================
-    function compressImageFile(file, maxDimension = 1024, quality = 0.72) {
+    function compressImageSource(srcUrl, maxDimension = 1024, quality = 0.72, revokeAfter = false) {
       return new Promise((resolve, reject) => {
-        const objectUrl = URL.createObjectURL(file);
         const img = new Image();
         img.onerror = () => {
-          URL.revokeObjectURL(objectUrl);
+          if (revokeAfter) URL.revokeObjectURL(srcUrl);
           reject(new Error("画像の読み込みに失敗しました"));
         };
         img.onload = () => {
-          URL.revokeObjectURL(objectUrl);
+          if (revokeAfter) URL.revokeObjectURL(srcUrl);
           let { width, height } = img;
           if (width > maxDimension || height > maxDimension) {
             if (width >= height) {
@@ -1240,8 +1409,54 @@
           const dataUrl = canvas.toDataURL("image/jpeg", quality);
           resolve(dataUrl);
         };
-        img.src = objectUrl;
+        img.src = srcUrl;
       });
+    }
+
+    function compressImageFile(file, maxDimension = 1024, quality = 0.72) {
+      const objectUrl = URL.createObjectURL(file);
+      return compressImageSource(objectUrl, maxDimension, quality, true);
+    }
+
+    async function optimizeAllExistingImages() {
+      const withImages = state.receipts.filter((r) => r.imageDataUrl);
+      if (withImages.length === 0) {
+        showToast("圧縮対象の画像がありません", "info");
+        return;
+      }
+      const beforeKB = estimateTotalImageSizeKB();
+      setLoading(true, "保存済み画像を軽量圧縮中...", `${withImages.length}枚の写真を最適化しています`);
+      try {
+        let updatedCount = 0;
+        for (let i = 0; i < state.receipts.length; i++) {
+          const item = state.receipts[i];
+          if (!item.imageDataUrl) continue;
+          const slimUrl = await compressImageSource(
+            item.imageDataUrl,
+            STORAGE_IMAGE_MAX_DIM,
+            STORAGE_IMAGE_QUALITY,
+            false
+          );
+          if (slimUrl.length < item.imageDataUrl.length) {
+            state.receipts[i] = { ...item, imageDataUrl: slimUrl };
+            await idbPutReceipt(state.receipts[i]).catch(() => {});
+            updatedCount += 1;
+          }
+        }
+        updateAutoSaveUI();
+        renderAll();
+        const afterKB = estimateTotalImageSizeKB();
+        showToast(
+          updatedCount > 0
+            ? `${updatedCount}枚を軽量化しました（${beforeKB}KB → ${afterKB}KB）`
+            : "すでに最適な軽量サイズです",
+          "success"
+        );
+      } catch {
+        showToast("画像の軽量化に失敗しました", "error");
+      } finally {
+        setLoading(false);
+      }
     }
 
     async function fetchWithTimeout(url, options, timeoutMs = 15000) {
@@ -1975,7 +2190,6 @@
         });
       }
 
-      // 店名まで一致する候補を先頭に並べる
       matches.sort((a, b) => (a.matchLevel === "EXACT" ? -1 : 1) - (b.matchLevel === "EXACT" ? -1 : 1));
       return matches;
     }
@@ -2039,54 +2253,52 @@
 
     async function finalizeSaveReceipt(record, isEdit) {
       await saveReceiptRecord(record);
-      clearDraft();
+      await clearDraft();
       closeDuplicateConfirmModal();
       closeEditorModal();
       showToast(isEdit ? "レシートを更新しました" : "レシートを保存しました");
     }
 
-    function saveDraft() {
+    async function saveDraft() {
       if (el.modalEditor.classList.contains("hidden")) return;
-      try {
-        const draft = {
-          id: el.fieldId.value,
-          date: el.fieldDate.value,
-          amount: el.fieldAmount.value,
-          storeName: el.fieldStore.value,
-          paymentGroup: el.fieldPaymentGroup.value,
-          expenseScope: el.fieldExpenseScope.value,
-          accountCategory: el.fieldCategory.value,
-          paymentMethod: el.fieldPaymentMethod.value,
-          taxRate: el.fieldTaxRate.value,
-          invoiceNumber: el.fieldInvoice.value,
-          memo: el.fieldMemo.value,
-          tripTag: el.fieldTripTag.value.trim(),
-          imageDataUrl: state.editingImageDataUrl,
-          savedAt: new Date().toISOString(),
-        };
-        localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(draft));
-      } catch {
-        // ignore quota errors for draft
-      }
+      const draft = {
+        id: el.fieldId.value,
+        date: el.fieldDate.value,
+        amount: el.fieldAmount.value,
+        storeName: el.fieldStore.value,
+        paymentGroup: el.fieldPaymentGroup.value,
+        expenseScope: el.fieldExpenseScope.value,
+        accountCategory: el.fieldCategory.value,
+        paymentMethod: el.fieldPaymentMethod.value,
+        taxRate: el.fieldTaxRate.value,
+        invoiceNumber: el.fieldInvoice.value,
+        memo: el.fieldMemo.value,
+        tripTag: el.fieldTripTag.value.trim(),
+        imageDataUrl: state.editingImageDataUrl,
+        savedAt: new Date().toISOString(),
+      };
+      await idbSetMeta("current_draft", draft);
     }
 
-    function clearDraft() {
+    async function clearDraft() {
+      await idbSetMeta("current_draft", null);
       try {
-        localStorage.removeItem(DRAFT_STORAGE_KEY);
+        localStorage.removeItem("receipt_manager_draft_v2");
       } catch {
         // ignore
       }
       el.draftBanner.classList.add("hidden");
     }
 
-    function checkAndRenderDraftBanner() {
+    async function checkAndRenderDraftBanner() {
       try {
-        const raw = localStorage.getItem(DRAFT_STORAGE_KEY);
-        if (!raw) {
-          el.draftBanner.classList.add("hidden");
-          return;
+        // 古いlocalStorage下書きがあれば掃除
+        try {
+          localStorage.removeItem("receipt_manager_draft_v2");
+        } catch {
+          // ignore
         }
-        const draft = JSON.parse(raw);
+        const draft = await idbGetMeta("current_draft");
         const hasMeaningful = draft && (draft.storeName || draft.amount || draft.imageDataUrl);
         if (!hasMeaningful) {
           el.draftBanner.classList.add("hidden");
@@ -2137,11 +2349,20 @@
       if (!file) return;
       setLoading(true, "画像を最適化してAIで読み取り中...", "約2〜4秒で完了します");
       try {
-        const compressedUrl = await compressImageFile(file, 1024, 0.72);
+        // AI読み取り用は文字がくっきり読める1024pxを使用
+        const ocrImageUrl = await compressImageFile(file, 1024, 0.75);
+        // 保存用は容量を1/4に抑える720pxへ軽量圧縮
+        const storageImageUrl = await compressImageSource(
+          ocrImageUrl,
+          STORAGE_IMAGE_MAX_DIM,
+          STORAGE_IMAGE_QUALITY,
+          false
+        );
+
         let aiData = {};
         let aiErrorMessage = "";
         try {
-          aiData = await analyzeReceiptWithAI(compressedUrl);
+          aiData = await analyzeReceiptWithAI(ocrImageUrl);
           if (aiData.isForeignCurrency) {
             showToast("海外レシートを検出！自動で「海外」タグ・非課税・外貨メモをセットしました", "info");
           } else {
@@ -2156,13 +2377,13 @@
           openEditorModal(
             {
               ...aiData,
-              imageDataUrl: compressedUrl,
+              imageDataUrl: storageImageUrl,
               aiErrorMessage,
             },
             false
           );
         } else {
-          setEditorImage(compressedUrl);
+          setEditorImage(storageImageUrl);
           setAiErrorBox(aiErrorMessage);
           if (aiData.date) el.fieldDate.value = aiData.date;
           if (aiData.amount !== undefined && aiData.amount !== "") el.fieldAmount.value = aiData.amount;
@@ -2181,7 +2402,7 @@
           }
           updateDuplicateWarningUI();
         }
-        saveDraft();
+        await saveDraft();
       } catch (err) {
         showToast(err.message || "画像の処理に失敗しました", "error");
       } finally {
@@ -2446,9 +2667,15 @@
           if (existingIds.has(id) || existingSignatures.has(sig)) {
             continue;
           }
+          const slimImage = item.imageDataUrl
+            ? await compressImageSource(item.imageDataUrl, STORAGE_IMAGE_MAX_DIM, STORAGE_IMAGE_QUALITY, false).catch(
+                () => item.imageDataUrl
+              )
+            : "";
           const record = {
             ...item,
             id,
+            imageDataUrl: slimImage,
             expenseScope: normalizeScope(item.expenseScope),
           };
           await saveReceiptRecord(record);
@@ -2632,19 +2859,18 @@
       });
 
       // 下書き復元・破棄
-      el.btnRestoreDraft.addEventListener("click", () => {
+      el.btnRestoreDraft.addEventListener("click", async () => {
         try {
-          const raw = localStorage.getItem(DRAFT_STORAGE_KEY);
-          if (!raw) return;
-          const draft = JSON.parse(raw);
+          const draft = await idbGetMeta("current_draft");
+          if (!draft) return;
           openEditorModal(draft, Boolean(draft.id));
         } catch {
-          clearDraft();
+          await clearDraft();
         }
       });
 
-      el.btnDiscardDraft.addEventListener("click", () => {
-        clearDraft();
+      el.btnDiscardDraft.addEventListener("click", async () => {
+        await clearDraft();
         showToast("下書きを破棄しました", "info");
       });
 
@@ -2768,15 +2994,15 @@
       });
 
       // インライン重複バナーの「跳ねる（破棄）」ボタン
-      el.btnDiscardDuplicateInline.addEventListener("click", () => {
-        clearDraft();
+      el.btnDiscardDuplicateInline.addEventListener("click", async () => {
+        await clearDraft();
         closeEditorModal();
         showToast("重複レシートを跳ねました（保存しませんでした）", "info");
       });
 
       // 重複最終確認モーダルの3ボタン（「跳ねる」「入れる」「戻る」）
-      el.btnDupReject.addEventListener("click", () => {
-        clearDraft();
+      el.btnDupReject.addEventListener("click", async () => {
+        await clearDraft();
         closeDuplicateConfirmModal();
         closeEditorModal();
         showToast("重複レシートを跳ねました（保存しませんでした）", "info");
@@ -2848,7 +3074,7 @@
         const id = el.fieldId.value;
         if (!id) return;
         await deleteReceiptRecord(id);
-        clearDraft();
+        await clearDraft();
         closeEditorModal();
         showToast("レシートを削除しました", "info");
       });
@@ -2909,6 +3135,7 @@
       // 同期・設定モーダル
       el.btnAccount.addEventListener("click", () => {
         updateApiKeyStatusUI();
+        updateAutoSaveUI();
         applyDockOffsetUI();
         el.modalAccount.classList.remove("hidden");
       });
@@ -2916,6 +3143,8 @@
       el.modalAccount.addEventListener("click", (e) => {
         if (e.target === el.modalAccount) el.modalAccount.classList.add("hidden");
       });
+
+      el.btnOptimizeExistingImages.addEventListener("click", optimizeAllExistingImages);
 
       el.btnSaveApiKey.addEventListener("click", () => {
         apiKey = el.fieldGeminiApiKey.value.trim();
@@ -2964,7 +3193,6 @@
       setupEventListeners();
       updateApiKeyStatusUI();
       updateAutoSaveUI();
-      checkAndRenderDraftBanner();
       initFirebase();
     });
   </script>
