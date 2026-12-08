@@ -149,7 +149,7 @@
     <!-- 一覧ビュー -->
     <section id="view-list" class="space-y-3">
       <!-- 仕分けフィルタ＆区分フィルタ＆検索・科目・表示切替 -->
-      <div class="rounded-2xl bg-surface border border-borderWarm p-3 space-y-2.5 shadow-2xs">
+      <div class="rounded-2xl bg-surface border border-borderWarm p-3 space-y-2.5 shadow-2xs overflow-hidden">
         <!-- 連続スキャン＆自己学習ステータスバー -->
         <div class="flex items-center justify-between gap-2 pb-1 border-b border-borderWarm/70">
           <div class="flex items-center gap-1.5 min-w-0">
@@ -184,17 +184,19 @@
           <div id="trip-tag-pills" class="flex items-center gap-1.5"></div>
         </div>
 
-        <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+        <div class="flex flex-col gap-2 min-w-0">
           <input id="search-input" type="search" placeholder="店名・メモ・タグ・インボイス番号で検索"
-            class="flex-1 min-h-[42px] px-3.5 py-2 rounded-xl bg-canvas border border-borderWarm text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-forest-600/25 focus:border-forest-600" />
-          <div class="flex flex-wrap sm:flex-nowrap items-center gap-2 min-w-0">
-            <select id="category-filter"
-              class="flex-1 min-w-[130px] sm:w-44 min-h-[42px] px-3 py-2 rounded-xl bg-canvas border border-borderWarm text-xs sm:text-sm font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-forest-600/25 focus:border-forest-600"></select>
-            <select id="sort-order-select" aria-label="並び順"
-              class="flex-1 min-w-[140px] sm:w-44 min-h-[42px] px-2.5 py-2 rounded-xl bg-canvas border border-borderWarm text-xs font-extrabold text-slate-700 focus:outline-none focus:ring-2 focus:ring-forest-600/25 focus:border-forest-600"></select>
-            <div class="w-full sm:w-auto flex items-center justify-between sm:justify-start p-1 rounded-xl bg-canvas border border-borderWarm shrink-0">
-              <button id="btn-view-table" type="button" class="flex-1 sm:flex-initial min-h-[34px] px-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1 text-slate-600 hover:text-slate-900 transition">表</button>
-              <button id="btn-view-card" type="button" class="flex-1 sm:flex-initial min-h-[34px] px-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1 bg-forest-800 text-white shadow-2xs transition">カード</button>
+            class="w-full min-w-0 min-h-[42px] px-3.5 py-2 rounded-xl bg-canvas border border-borderWarm text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-forest-600/25 focus:border-forest-600" />
+          <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 min-w-0">
+            <div class="grid grid-cols-2 gap-2 flex-1 min-w-0">
+              <select id="category-filter" aria-label="勘定科目"
+                class="w-full min-w-0 min-h-[42px] px-2.5 py-2 rounded-xl bg-canvas border border-borderWarm text-xs font-semibold text-slate-700 truncate focus:outline-none focus:ring-2 focus:ring-forest-600/25 focus:border-forest-600"></select>
+              <select id="sort-order-select" aria-label="並び順"
+                class="w-full min-w-0 min-h-[42px] px-2.5 py-2 rounded-xl bg-canvas border border-borderWarm text-xs font-extrabold text-slate-700 truncate focus:outline-none focus:ring-2 focus:ring-forest-600/25 focus:border-forest-600"></select>
+            </div>
+            <div class="w-full sm:w-auto flex items-center p-1 rounded-xl bg-canvas border border-borderWarm shrink-0">
+              <button id="btn-view-table" type="button" class="flex-1 sm:flex-initial min-h-[34px] px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1 text-slate-600 hover:text-slate-900 transition">表</button>
+              <button id="btn-view-card" type="button" class="flex-1 sm:flex-initial min-h-[34px] px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1 bg-forest-800 text-white shadow-2xs transition">カード</button>
             </div>
           </div>
         </div>
@@ -2979,15 +2981,15 @@
 
       el.btnViewCard.addEventListener("click", () => {
         listViewMode = "card";
-        el.btnViewCard.className = "min-h-[34px] px-2.5 rounded-xl text-xs font-bold flex items-center gap-1 bg-forest-800 text-white shadow-2xs transition";
-        el.btnViewTable.className = "min-h-[34px] px-2.5 rounded-xl text-xs font-bold flex items-center gap-1 text-slate-600 hover:text-slate-900 transition";
+        el.btnViewCard.className = "flex-1 sm:flex-initial min-h-[34px] px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1 bg-forest-800 text-white shadow-2xs transition";
+        el.btnViewTable.className = "flex-1 sm:flex-initial min-h-[34px] px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1 text-slate-600 hover:text-slate-900 transition";
         renderReceiptList();
       });
 
       el.btnViewTable.addEventListener("click", () => {
         listViewMode = "table";
-        el.btnViewTable.className = "min-h-[34px] px-2.5 rounded-xl text-xs font-bold flex items-center gap-1 bg-forest-800 text-white shadow-2xs transition";
-        el.btnViewCard.className = "min-h-[34px] px-2.5 rounded-xl text-xs font-bold flex items-center gap-1 text-slate-600 hover:text-slate-900 transition";
+        el.btnViewTable.className = "flex-1 sm:flex-initial min-h-[34px] px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1 bg-forest-800 text-white shadow-2xs transition";
+        el.btnViewCard.className = "flex-1 sm:flex-initial min-h-[34px] px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1 text-slate-600 hover:text-slate-900 transition";
         renderReceiptList();
       });
 
