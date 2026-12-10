@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <meta name="robots" content="noindex, nofollow" />
-  <title>レシート帳｜経費・領収書管理</title>
+  <title>ReciLog：レシログ｜経費・領収書管理</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
     tailwind.config = {
@@ -85,28 +85,24 @@
 </head>
 <body class="netlify-dock-offset bg-canvas text-slate-800 min-h-screen flex flex-col font-sans antialiased selection:bg-forest-100">
 
-  <!-- ヘッダー -->
+  <!-- ヘッダー（左上は「ReciLog：レシログ」のみ、右側に一覧・集計・入出力・+手動・⚙を集約） -->
   <header class="sticky top-0 z-30 bg-canvas/95 backdrop-blur-md border-b border-borderWarm">
-    <div class="max-w-6xl mx-auto px-4 pt-3 pb-2 flex items-center justify-between gap-2">
-      <div class="flex items-center gap-2.5 min-w-0">
-        <div class="w-9 h-9 rounded-2xl bg-forest-800 text-white flex items-center justify-center font-extrabold text-base shadow-xs shrink-0">¥</div>
-        <div class="min-w-0">
-          <div class="flex items-center gap-1.5">
-            <h1 class="text-base font-extrabold tracking-tight text-slate-900 truncate">レシート帳</h1>
-            <span id="header-sync-dot" class="w-2 h-2 rounded-full bg-sky-500 shrink-0" title="大容量DB自動保存モード"></span>
-          </div>
-          <p id="header-sync-label" class="text-[11px] font-medium text-slate-500 truncate">大容量DB自動保存モード</p>
-        </div>
+    <div class="max-w-6xl mx-auto px-3 sm:px-4 pt-3 pb-2 flex items-center justify-between gap-2">
+      <div class="min-w-0">
+        <h1 class="text-sm sm:text-base font-extrabold tracking-tight text-forest-900 truncate">ReciLog：レシログ</h1>
       </div>
 
-      <div class="flex items-center gap-2 shrink-0">
-        <button id="btn-manual-add" type="button" class="min-h-[38px] px-3 rounded-xl bg-forest-50 hover:bg-forest-100 text-forest-900 text-xs font-extrabold transition">+ 手動</button>
-        <button id="btn-account" type="button" aria-label="同期・アプリ設定" class="w-9 h-9 rounded-xl bg-surface hover:bg-borderWarm/70 border border-borderWarm text-slate-700 flex items-center justify-center text-sm font-bold transition">⚙</button>
+      <div class="flex items-center gap-1 sm:gap-1.5 shrink-0">
+        <button id="nav-list" type="button" class="min-h-[36px] px-2 sm:px-2.5 rounded-xl bg-forest-800 text-white text-[11px] sm:text-xs font-extrabold transition">一覧</button>
+        <button id="nav-analytics" type="button" class="min-h-[36px] px-2 sm:px-2.5 rounded-xl bg-surface hover:bg-borderWarm/70 border border-borderWarm text-slate-700 text-[11px] sm:text-xs font-bold transition">集計</button>
+        <button id="nav-export" type="button" class="min-h-[36px] px-2 sm:px-2.5 rounded-xl bg-surface hover:bg-borderWarm/70 border border-borderWarm text-slate-700 text-[11px] sm:text-xs font-bold transition">入出力</button>
+        <button id="btn-manual-add" type="button" class="min-h-[36px] px-2 sm:px-2.5 rounded-xl bg-forest-50 hover:bg-forest-100 border border-forest-200 text-forest-900 text-[11px] sm:text-xs font-extrabold transition">+手動</button>
+        <button id="btn-account" type="button" aria-label="設定・AI接続" class="w-9 h-9 rounded-xl bg-surface hover:bg-borderWarm/70 border border-borderWarm text-slate-700 flex items-center justify-center text-sm font-bold transition">⚙</button>
       </div>
     </div>
 
     <!-- 月別フィルター横スクロール -->
-    <div class="max-w-6xl mx-auto px-4 pb-2.5">
+    <div class="max-w-6xl mx-auto px-3 sm:px-4 pb-2.5">
       <div id="month-pills" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar"></div>
     </div>
   </header>
@@ -175,11 +171,10 @@
         </div>
       </div>
 
-      <!-- 月別「読み込み済み」ワンタップチェックバー（月選択時のみ表示） -->
-      <div id="month-done-bar" class="hidden pt-2.5 border-t border-white/15 flex items-center justify-between gap-2">
-        <span id="month-done-hint" class="text-[11px] text-forest-100 font-medium truncate">ファイル分を全部読んだらチェック</span>
+      <!-- 月別「読み込み済み」ワンタップチェックバー（月選択時のみ表示・横幅いっぱい） -->
+      <div id="month-done-bar" class="hidden pt-2.5 border-t border-white/15">
         <button id="btn-toggle-month-done" type="button"
-          class="shrink-0 px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 text-xs font-extrabold text-white flex items-center gap-1.5 transition">
+          class="w-full min-h-[40px] px-3.5 py-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 text-xs font-extrabold text-white flex items-center justify-center gap-2 transition">
           <span id="month-done-icon">⬜</span>
           <span id="month-done-btn-text">この月を読込済みにする</span>
         </button>
@@ -208,6 +203,7 @@
           <button type="button" data-scope="ERROR" class="scope-tab min-h-[34px] rounded-lg text-[11px] font-bold text-rose-700 hover:bg-rose-50 transition flex items-center justify-center gap-0.5"><span>⚠️エラー</span><span id="error-tab-count" class="hidden px-1.5 py-0.2 rounded-full bg-rose-600 text-white text-[10px] font-extrabold">0</span></button>
         </div>
 
+        <!-- 区分フィルター -->
         <div id="payment-filter-tabs" class="grid grid-cols-4 gap-1 p-1 rounded-xl bg-canvas">
           <button type="button" data-filter="ALL" class="filter-tab min-h-[38px] rounded-xl text-xs font-bold bg-forest-800 text-white shadow-sm transition">すべて</button>
           <button type="button" data-filter="CARD" class="filter-tab min-h-[38px] rounded-xl text-xs font-bold text-slate-600 hover:text-slate-900 transition">カード</button>
@@ -221,6 +217,7 @@
           <div id="trip-tag-pills" class="flex items-center gap-1.5"></div>
         </div>
 
+        <!-- 検索・勘定科目・並び順・表/カード切替（スマホ幅でもはみ出さない2列グリッド） -->
         <div class="flex flex-col gap-2 min-w-0">
           <input id="search-input" type="search" placeholder="店名・メモ・タグ・インボイス番号で検索"
             class="w-full min-w-0 min-h-[40px] px-3.5 py-2 rounded-xl bg-canvas border border-borderWarm text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-forest-600/25 focus:border-forest-600" />
@@ -292,17 +289,13 @@
 
   </main>
 
-  <!-- 下部フローティングドック -->
-  <nav id="bottom-dock" class="fixed bottom-4 left-1/2 -translate-x-1/2 z-30 w-[calc(100%-2rem)] max-w-md transition-all">
-    <div class="rounded-3xl bg-surface/95 backdrop-blur-md border border-borderWarm shadow-xl p-1.5 flex items-center justify-between gap-1">
-      <button id="nav-list" type="button" class="flex-1 min-h-[48px] rounded-2xl bg-forest-50 text-forest-900 text-xs font-extrabold transition">一覧</button>
-      <button id="nav-analytics" type="button" class="flex-1 min-h-[48px] rounded-2xl text-slate-600 hover:text-slate-900 text-xs font-bold transition">集計</button>
-      <button id="btn-scan-main" type="button" class="flex-[1.5] min-h-[50px] px-3 rounded-2xl bg-forest-800 hover:bg-forest-900 text-white text-xs sm:text-sm font-extrabold shadow-md flex items-center justify-center gap-1.5 transition">
-        <span>📷</span>
-        <span>撮影・追加</span>
-      </button>
-      <button id="nav-export" type="button" class="flex-1 min-h-[48px] rounded-2xl text-slate-600 hover:text-slate-900 text-xs font-bold transition">入出力</button>
-    </div>
+  <!-- 下部フローティングドック（「📷 撮影・追加」単独の大型ボタンのみ） -->
+  <nav id="bottom-dock" class="fixed bottom-4 left-1/2 -translate-x-1/2 z-30 w-[calc(100%-2.5rem)] max-w-sm transition-all">
+    <button id="btn-scan-main" type="button"
+      class="w-full min-h-[56px] px-6 rounded-full bg-forest-800 hover:bg-forest-900 active:scale-[0.99] text-white text-base font-extrabold shadow-2xl border border-forest-600/40 flex items-center justify-center gap-2.5 transition">
+      <span class="text-xl">📷</span>
+      <span>撮影・追加</span>
+    </button>
   </nav>
 
   <!-- 隠しファイル入力 -->
@@ -532,7 +525,7 @@
     </div>
   </div>
 
-  <!-- 入出力・バックアップモーダル -->
+  <!-- 入出力・バックアップモーダル（書き出し対象がCSVとPDFの両方に連動） -->
   <div id="modal-export" class="hidden fixed inset-0 z-40 bg-slate-950/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
     <div class="w-full max-w-lg max-h-[90vh] rounded-t-3xl sm:rounded-3xl bg-surface border border-borderWarm shadow-2xl flex flex-col overflow-hidden">
       <div class="px-5 py-3.5 border-b border-borderWarm flex items-center justify-between gap-2 shrink-0">
@@ -541,10 +534,10 @@
       </div>
 
       <div class="flex-1 overflow-y-auto p-5 space-y-4">
-        <!-- 書き出し対象 ＋ CSV書き出し（1枠に統合） -->
+        <!-- 書き出し対象（CSV・PDF共通）＋ CSV書き出しを1枠に統合 -->
         <div class="rounded-2xl bg-canvas border border-borderWarm p-4 space-y-3">
           <div class="space-y-2">
-            <p class="text-xs font-extrabold text-slate-800">書き出し対象（個人用は自動で除外されます）</p>
+            <p class="text-xs font-extrabold text-slate-800">書き出し対象（CSV・PDF共通／個人用は自動除外）</p>
             <div id="export-scope-group" class="grid grid-cols-4 gap-1 p-1 rounded-xl bg-surface border border-borderWarm">
               <button type="button" data-scope="ALL" class="export-scope-btn min-h-[40px] rounded-xl text-xs font-bold bg-forest-800 text-white transition">すべて</button>
               <button type="button" data-scope="CARD" class="export-scope-btn min-h-[40px] rounded-xl text-xs font-bold text-slate-600 transition">カード</button>
@@ -556,17 +549,17 @@
           <div class="pt-2.5 border-t border-borderWarm/80 space-y-2.5">
             <div>
               <p class="text-sm font-extrabold text-slate-900">税理士・会計ソフト用 CSV</p>
-              <p class="text-xs text-slate-500 mt-0.5">上で選んだ対象をExcelで文字化けしないUTF-8（BOM付き）形式で出力します。</p>
+              <p class="text-xs text-slate-500 mt-0.5">上で選んだ対象だけをExcelで文字化けしないUTF-8（BOM付き）形式で出力します。</p>
             </div>
             <button id="btn-do-export-csv" type="button" class="w-full min-h-[46px] px-4 rounded-xl bg-forest-800 hover:bg-forest-900 text-white text-sm font-extrabold shadow-xs transition">CSVを書き出す（すべて）</button>
           </div>
         </div>
 
-        <!-- 領収書貼付台紙（PDF・印刷：A4に4枚 / A4に6枚の2バージョン） -->
+        <!-- 領収書貼付台紙（PDF・印刷：上で選んだ対象のみをA4に4枚 or 6枚で出力） -->
         <div class="rounded-2xl bg-canvas border border-borderWarm p-4 space-y-3">
           <div>
             <p class="text-sm font-extrabold text-slate-900">領収書貼付台紙（PDF・印刷）</p>
-            <p class="text-xs text-slate-500 mt-0.5">上で選んだ対象のレシート画像と明細をA4用紙に並べてPDF保存・印刷できます。</p>
+            <p class="text-xs text-slate-500 mt-0.5">上で選んだ対象（カードのみ／現金・QRのみ等）だけをA4用紙に並べてPDF保存・印刷できます。</p>
           </div>
           <div class="grid grid-cols-2 gap-2">
             <button type="button" data-per-page="4" class="pdf-layout-btn min-h-[46px] px-2 rounded-xl border border-borderWarm bg-surface text-xs font-bold text-slate-700">
@@ -576,7 +569,7 @@
               A4に6枚<br/><span class="text-[10px] font-semibold">3×2（コンパクト）</span>
             </button>
           </div>
-          <button id="btn-do-export-pdf" type="button" class="w-full min-h-[46px] rounded-xl bg-surface hover:bg-forest-50 border border-borderWarm text-slate-800 text-sm font-extrabold transition">PDF台紙を作成・印刷する</button>
+          <button id="btn-do-export-pdf" type="button" class="w-full min-h-[46px] px-4 rounded-xl bg-surface hover:bg-forest-50 border border-borderWarm text-slate-800 text-sm font-extrabold transition">PDF台紙を作成・印刷する（すべて）</button>
         </div>
 
         <!-- 全データバックアップ＆復元（JSON） -->
@@ -617,7 +610,7 @@
         <div class="space-y-2.5">
           <div class="flex items-center justify-between gap-2">
             <label for="field-gemini-apikey" class="text-xs font-extrabold text-slate-800">自分専用URL用のAI設定（APIキー）</label>
-            <span id="apikey-status-badge" class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-600">未設定（自動）</span>
+            <span id="apikey-status-badge" class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-600">未設定</span>
           </div>
           <p class="text-[11px] text-slate-500 leading-relaxed">NetlifyやGitHub Pages等で使う場合、Google AI StudioのAPIキーを入力するとAI読み取りが使えます。</p>
           <div class="flex items-center gap-2">
@@ -775,9 +768,9 @@
 
     const EXPORT_SCOPE_LABELS = {
       ALL: "すべて",
-      CARD: "カード",
-      CASH_QR: "現金・QR",
-      TAX: "税金"
+      CARD: "カードのみ",
+      CASH_QR: "現金・QRのみ",
+      TAX: "税金のみ"
     };
 
     const SCOPE_META = {
@@ -850,7 +843,6 @@
       summaryTaxCount: document.getElementById("summary-tax-count"),
       summaryTaxAmount: document.getElementById("summary-tax-amount"),
       monthDoneBar: document.getElementById("month-done-bar"),
-      monthDoneHint: document.getElementById("month-done-hint"),
       btnToggleMonthDone: document.getElementById("btn-toggle-month-done"),
       monthDoneIcon: document.getElementById("month-done-icon"),
       monthDoneBtnText: document.getElementById("month-done-btn-text"),
@@ -1300,7 +1292,6 @@
           .filter((m) => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes("generateContent"))
           .map((m) => String(m.name || "").replace(/^models\//, ""))
           .filter((name) => name.includes("gemini") && name.includes("flash") && !name.includes("thinking") && !name.includes("tts") && !name.includes("image"));
-        // flash-lite を最優先、次に flash の新しい順
         usable.sort((a, b) => {
           const score = (n) => {
             let s = 0;
@@ -1416,7 +1407,6 @@
           if (err.name === "AbortError") throw err;
           lastErr = err;
 
-          // 429 / 503 の一時混雑時は2秒待って同じモデルを1回リトライ
           if (err.status === 429 || err.status === 503) {
             await sleep(2000);
             try {
@@ -1428,7 +1418,6 @@
             }
           }
 
-          // 404等のモデル不存在時はキャッシュを消去し、Google公式一覧から有効モデルを動的取得
           if ((err.status === 404 || err.status === 400) && model === cachedFastModel) {
             cachedFastModel = "";
             try { localStorage.removeItem(CACHED_MODEL_STORAGE_KEY); } catch (e) {}
@@ -1584,7 +1573,6 @@
             showToast(`✅ ${addedCount}件のレシートを自動追加しました`, "success");
           }
         } catch (err) {
-          // 読み取り失敗時は日付を空にし、⚠️エラー専用タブに隔離（変な月タブを作らない）
           const errRec = {
             id: generateId(),
             createdAt: Date.now(),
@@ -1787,19 +1775,16 @@
         const isDone = Boolean(completedMonths[selectedMonth]);
         const labelMonth = selectedMonth.replace("-", "年") + "月";
         if (isDone) {
-          el.monthDoneHint.textContent = `${labelMonth}はすべて読み込み済みです`;
           el.monthDoneIcon.textContent = "✅";
-          el.monthDoneBtnText.textContent = "読込済み（解除する）";
-          el.btnToggleMonthDone.className = "shrink-0 px-3 py-1.5 rounded-xl bg-emerald-500/30 hover:bg-emerald-500/40 border border-emerald-200/70 text-xs font-extrabold text-white flex items-center gap-1.5 transition";
+          el.monthDoneBtnText.textContent = `${labelMonth}は読込済み（タップで解除）`;
+          el.btnToggleMonthDone.className = "w-full min-h-[40px] px-3.5 py-2 rounded-xl bg-emerald-500/30 hover:bg-emerald-500/40 border border-emerald-200/70 text-xs font-extrabold text-white flex items-center justify-center gap-2 transition";
         } else {
-          el.monthDoneHint.textContent = "ファイル分を全部読んだらチェック";
           el.monthDoneIcon.textContent = "⬜";
           el.monthDoneBtnText.textContent = `${labelMonth}を読込済みにする`;
-          el.btnToggleMonthDone.className = "shrink-0 px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 text-xs font-extrabold text-white flex items-center gap-1.5 transition";
+          el.btnToggleMonthDone.className = "w-full min-h-[40px] px-3.5 py-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 text-xs font-extrabold text-white flex items-center justify-center gap-2 transition";
         }
       }
 
-      // エラータブバッジ＆バックアップ件数
       const errCount = receipts.filter((r) => isErrorReceipt(r)).length;
       if (errCount > 0) {
         el.errorTabCount.textContent = String(errCount);
@@ -2393,18 +2378,18 @@
       const scopeSlug = exportScope.toLowerCase();
       const periodSlug = selectedMonth === "ALL" ? "all" : selectedMonth;
       a.href = url;
-      a.download = `receipts_${scopeSlug}_${periodSlug}.csv`;
+      a.download = `recilog_${scopeSlug}_${periodSlug}.csv`;
       document.body.appendChild(a);
       a.click();
       a.remove();
       URL.revokeObjectURL(url);
-      showToast(`${targets.length}件のCSVを書き出しました`, "success");
+      showToast(`${targets.length}件のCSV（${EXPORT_SCOPE_LABELS[exportScope] || "すべて"}）を書き出しました`, "success");
     }
 
     function exportPdfPrintSheet() {
       const targets = getExportTargetReceipts();
       if (targets.length === 0) {
-        showToast("PDF化するレシートがありません", "warn");
+        showToast("PDF化する対象のレシートがありません", "warn");
         return;
       }
 
@@ -2453,7 +2438,7 @@
           return `<div class="print-page-break">
             <table style="width:100%; border-collapse:collapse; margin-bottom:1.5mm;">
               <tr>
-                <td style="font-size:9.5px; font-weight:700; color:#334155;">領収書貼付台紙（${escapeHtml(periodLabel)}・${escapeHtml(scopeLabel)}）</td>
+                <td style="font-size:9.5px; font-weight:700; color:#334155;">領収書貼付台紙【${escapeHtml(scopeLabel)}】（${escapeHtml(periodLabel)}）</td>
                 <td style="text-align:right; font-size:9px; color:#64748b;">${pIdx + 1} / ${pages.length} ページ（全${targets.length}件・${formatYen(totalAmount)}）</td>
               </tr>
             </table>
@@ -2471,7 +2456,7 @@
 
     function backupAllDataJson() {
       const payload = {
-        app: "ReceiptManager",
+        app: "ReciLog",
         exportedAt: new Date().toISOString(),
         receipts,
         learnedRules,
@@ -2481,7 +2466,7 @@
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `receipt_manager_backup_${getTodayDateString()}.json`;
+      a.download = `recilog_backup_${getTodayDateString()}.json`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -2555,6 +2540,7 @@
     }
 
     function syncExportScopeUI() {
+      const label = EXPORT_SCOPE_LABELS[exportScope] || "すべて";
       document.querySelectorAll(".export-scope-btn").forEach((b) => {
         const active = b.dataset.scope === exportScope;
         b.className = active
@@ -2563,7 +2549,8 @@
             ? "export-scope-btn min-h-[40px] rounded-xl text-xs font-bold text-amber-700 transition"
             : "export-scope-btn min-h-[40px] rounded-xl text-xs font-bold text-slate-600 transition";
       });
-      el.btnDoExportCsv.textContent = `CSVを書き出す（${EXPORT_SCOPE_LABELS[exportScope] || "すべて"}）`;
+      el.btnDoExportCsv.textContent = `CSVを書き出す（${label}）`;
+      el.btnDoExportPdf.textContent = `PDF台紙を作成・印刷する（${label}）`;
     }
 
     function syncApikeyBadge() {
@@ -2580,18 +2567,18 @@
       if (tab === "analytics") {
         el.viewList.classList.add("hidden");
         el.viewAnalytics.classList.remove("hidden");
-        el.navList.className = "flex-1 min-h-[48px] rounded-2xl text-slate-600 hover:text-slate-900 text-xs font-bold transition";
-        el.navAnalytics.className = "flex-1 min-h-[48px] rounded-2xl bg-forest-50 text-forest-900 text-xs font-extrabold transition";
+        el.navList.className = "min-h-[36px] px-2 sm:px-2.5 rounded-xl bg-surface hover:bg-borderWarm/70 border border-borderWarm text-slate-700 text-[11px] sm:text-xs font-bold transition";
+        el.navAnalytics.className = "min-h-[36px] px-2 sm:px-2.5 rounded-xl bg-forest-800 text-white text-[11px] sm:text-xs font-extrabold transition";
       } else {
         el.viewAnalytics.classList.add("hidden");
         el.viewList.classList.remove("hidden");
-        el.navAnalytics.className = "flex-1 min-h-[48px] rounded-2xl text-slate-600 hover:text-slate-900 text-xs font-bold transition";
-        el.navList.className = "flex-1 min-h-[48px] rounded-2xl bg-forest-50 text-forest-900 text-xs font-extrabold transition";
+        el.navAnalytics.className = "min-h-[36px] px-2 sm:px-2.5 rounded-xl bg-surface hover:bg-borderWarm/70 border border-borderWarm text-slate-700 text-[11px] sm:text-xs font-bold transition";
+        el.navList.className = "min-h-[36px] px-2 sm:px-2.5 rounded-xl bg-forest-800 text-white text-[11px] sm:text-xs font-extrabold transition";
       }
     }
 
     function bindEvents() {
-      // 下部ナビ＆ヘッダー操作
+      // ヘッダー操作
       el.navList.addEventListener("click", () => switchMainTab("list"));
       el.navAnalytics.addEventListener("click", () => switchMainTab("analytics"));
       el.navExport.addEventListener("click", () => {
@@ -2753,7 +2740,7 @@
         });
       });
 
-      // 学習ルール自動適用（店名またはインボイス入力時）
+      // 学習ルール自動適用
       const tryApplyLearningInEditor = () => {
         const rule = findLearnedRule(el.fieldStore.value, el.fieldInvoice.value);
         if (rule) {
@@ -3068,7 +3055,6 @@
       populateCategorySelects();
       bindEvents();
 
-      // 設定読み込み
       try {
         apiKey = localStorage.getItem(API_KEY_STORAGE_KEY) || "";
         const dockPref = localStorage.getItem(DOCK_OFFSET_STORAGE_KEY);
@@ -3083,7 +3069,6 @@
           ? "shrink-0 px-3 py-1 rounded-full bg-forest-800 text-white text-[11px] font-extrabold transition"
           : "shrink-0 px-3 py-1 rounded-full bg-canvas border border-borderWarm text-slate-600 text-[11px] font-extrabold transition";
 
-        // 古いモデルキャッシュの掃除
         localStorage.removeItem("receipt_manager_cached_model_v1");
         localStorage.removeItem("receipt_manager_cached_model_v2");
         localStorage.removeItem("receipt_manager_cached_model_v3");
