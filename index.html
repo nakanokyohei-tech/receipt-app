@@ -4,7 +4,99 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <meta name="robots" content="noindex, nofollow" />
-  <title>ReciLog：レシログ｜経費・領収書管理</title>
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="ReciLog" />
+  <meta name="theme-color" content="#1B4332" />
+  <title>ReciLog：レシログ</title>
+  <script>
+    // iPhoneホーム画面用専用アイコン（apple-touch-icon & favicon）を180x180px PNGで自動生成
+    (function generateAppIcons() {
+      try {
+        const size = 180;
+        const canvas = document.createElement("canvas");
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return;
+
+        // 1. 深緑（#1B4332）の背景グラデーション
+        const grad = ctx.createLinearGradient(0, 0, size, size);
+        grad.addColorStop(0, "#23593E");
+        grad.addColorStop(0.55, "#1B4332");
+        grad.addColorStop(1, "#122E22");
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, size, size);
+
+        // 2. 中央に生成り（#F6F4EF）のミニマルな領収書シルエット（下端ギザギザ）
+        const rx = 38;
+        const ry = 28;
+        const rw = 104;
+        const rh = 122;
+        const r = 12;
+        const teeth = 8;
+        const toothW = rw / teeth;
+        const toothH = 8;
+
+        ctx.save();
+        ctx.shadowColor = "rgba(0, 0, 0, 0.24)";
+        ctx.shadowBlur = 14;
+        ctx.shadowOffsetY = 6;
+
+        ctx.beginPath();
+        ctx.moveTo(rx + r, ry);
+        ctx.lineTo(rx + rw - r, ry);
+        ctx.quadraticCurveTo(rx + rw, ry, rx + rw, ry + r);
+        ctx.lineTo(rx + rw, ry + rh - toothH);
+
+        // 下端のギザギザ
+        for (let i = teeth - 1; i >= 0; i--) {
+          const xMid = rx + i * toothW + toothW / 2;
+          const xLeft = rx + i * toothW;
+          ctx.lineTo(xMid, ry + rh);
+          ctx.lineTo(xLeft, ry + rh - toothH);
+        }
+
+        ctx.lineTo(rx, ry + r);
+        ctx.quadraticCurveTo(rx, ry, rx + r, ry);
+        ctx.closePath();
+        ctx.fillStyle = "#F6F4EF";
+        ctx.fill();
+        ctx.restore();
+
+        // 3. ゴールド（#D4AF37）のアクセントライン
+        ctx.fillStyle = "#D4AF37";
+        ctx.fillRect(rx + 22, ry + 20, rw - 44, 4);
+
+        // 4. 深緑の「R」モノグラム
+        ctx.fillStyle = "#1B4332";
+        ctx.font = '800 66px "Hiragino Sans", "Noto Sans JP", system-ui, -apple-system, sans-serif';
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("R", size / 2, ry + 66);
+
+        // 5. 下部のミニマルな明細ライン（ゴールド＋ウォームグレー）
+        ctx.fillStyle = "#D4AF37";
+        ctx.fillRect(rx + 22, ry + 100, 36, 3.5);
+        ctx.fillStyle = "#C8C2B4";
+        ctx.fillRect(rx + 64, ry + 100, 18, 3.5);
+
+        const pngUrl = canvas.toDataURL("image/png");
+
+        const appleIcon = document.createElement("link");
+        appleIcon.rel = "apple-touch-icon";
+        appleIcon.sizes = "180x180";
+        appleIcon.href = pngUrl;
+        document.head.appendChild(appleIcon);
+
+        const favIcon = document.createElement("link");
+        favIcon.rel = "icon";
+        favIcon.type = "image/png";
+        favIcon.href = pngUrl;
+        document.head.appendChild(favIcon);
+      } catch (e) {}
+    })();
+  </script>
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
     tailwind.config = {
