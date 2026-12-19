@@ -8,6 +8,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="ReciLog" />
   <meta name="theme-color" content="#1B4332" />
+  <meta name="app-version" content="2.5" />
   <title>ReciLog：レシログ</title>
   <script>
     // iPhoneホーム画面用専用アイコン（apple-touch-icon & favicon）を180x180px PNGで自動生成
@@ -201,6 +202,18 @@
 
   <!-- メインコンテンツ -->
   <main class="flex-1 max-w-6xl w-full mx-auto px-4 pt-3 pb-28 space-y-3.5">
+
+    <!-- ✨ ソフトウェアアップデート検知バナー（B案） -->
+    <div id="update-available-banner" class="hidden rounded-2xl bg-gradient-to-r from-forest-900 via-forest-800 to-forest-700 text-white px-4 py-3 flex items-center justify-between gap-3 shadow-lg border border-goldAccent/40 transition-all">
+      <div class="min-w-0">
+        <p class="text-xs font-extrabold truncate">✨ 新しいバージョン（v<span id="update-new-version"></span>）があります</p>
+        <p class="text-[10px] text-forest-100 mt-0.5 truncate">データやAPIキーは消えずに最新版へ切り替わります</p>
+      </div>
+      <div class="flex items-center gap-1.5 shrink-0">
+        <button id="btn-apply-update" type="button" class="px-3 py-1.5 rounded-xl bg-white text-forest-900 text-xs font-extrabold shadow-xs hover:bg-forest-50 transition">今すぐ更新</button>
+        <button id="btn-dismiss-update" type="button" aria-label="閉じる" class="w-7 h-7 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-bold flex items-center justify-center transition">×</button>
+      </div>
+    </div>
 
     <!-- バックグラウンド連続スキャン進行バー -->
     <div id="bg-queue-banner" class="hidden rounded-2xl bg-forest-900 text-white px-4 py-3 flex items-center justify-between gap-3 shadow-md">
@@ -823,6 +836,18 @@
           <button id="btn-toggle-dock-offset" type="button" class="min-h-[42px] px-4 rounded-xl bg-forest-800 text-white text-xs font-bold shrink-0 transition">ON</button>
         </div>
 
+        <!-- 🔄 アプリの更新（バージョン管理：A案） -->
+        <div class="pt-3 border-t border-borderWarm flex items-center justify-between gap-3">
+          <div class="min-w-0">
+            <div class="flex items-center gap-2">
+              <p class="text-xs font-extrabold text-slate-800">アプリの更新（バージョン管理）</p>
+              <span id="settings-app-version" class="px-2 py-0.5 rounded-full bg-forest-50 border border-forest-200 text-[10px] font-extrabold text-forest-800">v2.5</span>
+            </div>
+            <p class="text-[11px] text-slate-500 mt-0.5">キャッシュを回避して最新版を読み込みます（データやAPIキーは消えません）</p>
+          </div>
+          <button id="btn-force-update-app" type="button" class="min-h-[42px] px-3.5 rounded-xl bg-forest-50 hover:bg-forest-100 border border-forest-200 text-xs font-extrabold text-forest-900 shrink-0 transition">🔄 最新版に強制更新</button>
+        </div>
+
         <!-- 年度リセット・レシート全消去（誤操作防止ロック付き） -->
         <div class="pt-4 border-t border-rose-200 space-y-2.5">
           <div class="flex items-center justify-between gap-3">
@@ -896,6 +921,7 @@
     // =========================================================================
     // 1. 定数・通貨定義・設定
     // =========================================================================
+    const APP_VERSION = "2.5";
     const DB_NAME = "ReceiptManagerDB_v1";
     const DB_VERSION = 2;
     const STORE_RECEIPTS = "receipts";
@@ -1006,6 +1032,7 @@
 
     let bgScanQueue = [];
     let bgScanActive = false;
+    let lastUpdateCheckAt = 0;
 
     // =========================================================================
     // 3. DOM参照キャッシュ
@@ -1014,6 +1041,11 @@
       monthPills: document.getElementById("month-pills"),
       btnManualAdd: document.getElementById("btn-manual-add"),
       btnAccount: document.getElementById("btn-account"),
+
+      updateAvailableBanner: document.getElementById("update-available-banner"),
+      updateNewVersion: document.getElementById("update-new-version"),
+      btnApplyUpdate: document.getElementById("btn-apply-update"),
+      btnDismissUpdate: document.getElementById("btn-dismiss-update"),
 
       bgQueueBanner: document.getElementById("bg-queue-banner"),
       bgQueueStatusText: document.getElementById("bg-queue-status-text"),
@@ -1157,6 +1189,8 @@
       storageUsageText: document.getElementById("storage-usage-text"),
       btnOptimizeExistingImages: document.getElementById("btn-optimize-existing-images"),
       btnToggleDockOffset: document.getElementById("btn-toggle-dock-offset"),
+      settingsAppVersion: document.getElementById("settings-app-version"),
+      btnForceUpdateApp: document.getElementById("btn-force-update-app"),
       btnOpenResetPanel: document.getElementById("btn-open-reset-panel"),
       resetConfirmPanel: document.getElementById("reset-confirm-panel"),
       btnResetBackupFirst: document.getElementById("btn-reset-backup-first"),
@@ -3036,6 +3070,39 @@
     }
 
     // =========================================================================
+    // 15.5 ソフトウェアアップデート検知（B案）＆強制更新（A案）
+    // =========================================================================
+    function applyAppUpdate() {
+      try {
+        window.location.replace(window.location.pathname + "?v=" + Date.now());
+      } catch (e) {
+        window.location.reload();
+      }
+    }
+
+    async function checkForAppUpdate(force = false) {
+      try {
+        if (!/^https?:$/i.test(window.location.protocol)) return;
+        const now = Date.now();
+        if (!force && now - lastUpdateCheckAt < 60000) return;
+        lastUpdateCheckAt = now;
+
+        const res = await fetch(window.location.pathname + "?check_update=" + now, { cache: "no-store" });
+        if (!res.ok) return;
+        const html = await res.text();
+        const match = html.match(/<meta\s+name=["']app-version["']\s+content=["']([^"']+)["']/i);
+        const remoteVersion = match ? match[1].trim() : "";
+
+        if (remoteVersion && remoteVersion !== APP_VERSION) {
+          el.updateNewVersion.textContent = remoteVersion;
+          el.updateAvailableBanner.classList.remove("hidden");
+        }
+      } catch (e) {
+        // オフライン・プレビュー環境・CORS等のエラーは静かにスキップ
+      }
+    }
+
+    // =========================================================================
     // 16. UI切替＆イベント登録
     // =========================================================================
     function syncScopeTabStyles() {
@@ -3568,6 +3635,18 @@
         el.btnToggleDockOffset.textContent = dockOffsetEnabled ? "ON" : "OFF";
       });
 
+      // アップデートバナー＆手動強制更新
+      el.btnApplyUpdate.addEventListener("click", applyAppUpdate);
+      el.btnDismissUpdate.addEventListener("click", () => {
+        el.updateAvailableBanner.classList.add("hidden");
+      });
+      el.btnForceUpdateApp.addEventListener("click", applyAppUpdate);
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible") {
+          checkForAppUpdate(false);
+        }
+      });
+
       // 月別「読み込み済み」ワンタップチェック
       el.btnToggleMonthDone.addEventListener("click", () => {
         if (selectedMonth === "ALL") return;
@@ -3688,6 +3767,9 @@
 
       syncApikeyBadge();
       syncExportScopeUI();
+      if (el.settingsAppVersion) {
+        el.settingsAppVersion.textContent = `v${APP_VERSION}`;
+      }
 
       try {
         await openDatabase();
@@ -3703,6 +3785,7 @@
       checkDraftOnStartup();
       renderExchangeRateList();
       renderAll();
+      checkForAppUpdate(true);
     }
 
     window.addEventListener("DOMContentLoaded", initApp);
