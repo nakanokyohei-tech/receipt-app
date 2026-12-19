@@ -8,7 +8,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="ReciLog" />
   <meta name="theme-color" content="#1B4332" />
-  <meta name="app-version" content="2.7" />
+  <meta name="app-version" content="2.8" />
   <title>ReciLog：レシログ</title>
   <script>
     // iPhoneホーム画面用専用アイコン（apple-touch-icon & favicon）を180x180px PNGで自動生成
@@ -861,11 +861,16 @@
         <!-- 💱 期間ごとの為替レート設定 -->
         <div id="exchange-rate-section" class="pt-4 border-t border-borderWarm space-y-3">
           <div>
-            <p class="text-xs font-extrabold text-slate-900">💱 期間ごとの為替レート設定</p>
-            <p class="text-[11px] text-slate-500 mt-0.5 leading-relaxed">通貨と期間（開始日〜終了日）を登録すると、該当する外貨レシートが自動で日本円換算されます。</p>
+            <p class="text-xs font-extrabold text-slate-900">💱 期間ごとの為替レート・出張名設定</p>
+            <p class="text-[11px] text-slate-500 mt-0.5 leading-relaxed">出張名・通貨・期間を登録すると、該当する外貨レシートが自動で日本円換算＆タグ連携されます（後から編集・名前変更も連動）。</p>
           </div>
 
           <div class="rounded-2xl bg-canvas border border-borderWarm p-3 space-y-2.5">
+            <div>
+              <label for="rate-name" class="block text-[10px] font-bold text-slate-600 mb-1">出張名・現場名（任意・自動タグ連携）</label>
+              <input id="rate-name" type="text" placeholder="例: ハワイ1、〇〇現場"
+                class="w-full min-h-[38px] px-2.5 py-1 rounded-xl bg-surface border border-borderWarm text-xs font-bold text-slate-900" />
+            </div>
             <div class="grid grid-cols-2 gap-2">
               <div>
                 <label for="rate-currency" class="block text-[10px] font-bold text-slate-600 mb-1">通貨</label>
@@ -897,9 +902,14 @@
                 <input id="rate-end" type="date" class="w-full min-h-[38px] px-2.5 py-1 rounded-xl bg-surface border border-borderWarm text-xs font-semibold text-slate-800" />
               </div>
             </div>
-            <button id="btn-add-exchange-rate" type="button" class="w-full min-h-[40px] rounded-xl bg-forest-800 hover:bg-forest-900 text-white text-xs font-extrabold transition">
-              ＋ この期間レートを追加する
-            </button>
+            <div class="flex items-center gap-2">
+              <button id="btn-cancel-edit-rate" type="button" class="hidden min-h-[40px] px-3.5 rounded-xl bg-surface hover:bg-borderWarm/60 border border-borderWarm text-xs font-bold text-slate-700 shrink-0 transition">
+                キャンセル
+              </button>
+              <button id="btn-add-exchange-rate" type="button" class="flex-1 min-h-[40px] rounded-xl bg-forest-800 hover:bg-forest-900 text-white text-xs font-extrabold transition">
+                ＋ この期間レートを追加する
+              </button>
+            </div>
           </div>
 
           <div id="exchange-rate-list" class="space-y-1.5"></div>
@@ -940,7 +950,7 @@
           <div class="min-w-0">
             <div class="flex items-center gap-2">
               <p class="text-xs font-extrabold text-slate-800">アプリの更新（バージョン管理）</p>
-              <span id="settings-app-version" class="px-2 py-0.5 rounded-full bg-forest-50 border border-forest-200 text-[10px] font-extrabold text-forest-800">v2.7</span>
+              <span id="settings-app-version" class="px-2 py-0.5 rounded-full bg-forest-50 border border-forest-200 text-[10px] font-extrabold text-forest-800">v2.8</span>
             </div>
             <p class="text-[11px] text-slate-500 mt-0.5">キャッシュを回避して最新版を読み込みます（データやAPIキーは消えません）</p>
           </div>
@@ -1020,7 +1030,7 @@
     // =========================================================================
     // 1. 定数・通貨定義・設定
     // =========================================================================
-    const APP_VERSION = "2.7";
+    const APP_VERSION = "2.8";
     const DB_NAME = "ReceiptManagerDB_v1";
     const DB_VERSION = 2;
     const STORE_RECEIPTS = "receipts";
@@ -1125,7 +1135,8 @@
     let cachedFastModel = "";
     let learnedRules = {};
     let completedMonths = {};
-    let exchangeRates = []; // [{ id, currency, startDate, endDate, rate }]
+    let exchangeRates = []; // [{ id, name, currency, startDate, endDate, rate }]
+    let editingRateId = "";
 
     let currentEditorImage = "";
     let currentEditorIsScanError = false;
@@ -1300,10 +1311,12 @@
       fieldGeminiApikey: document.getElementById("field-gemini-apikey"),
       btnSaveApikey: document.getElementById("btn-save-apikey"),
       exchangeRateSection: document.getElementById("exchange-rate-section"),
+      rateName: document.getElementById("rate-name"),
       rateCurrency: document.getElementById("rate-currency"),
       rateValue: document.getElementById("rate-value"),
       rateStart: document.getElementById("rate-start"),
       rateEnd: document.getElementById("rate-end"),
+      btnCancelEditRate: document.getElementById("btn-cancel-edit-rate"),
       btnAddExchangeRate: document.getElementById("btn-add-exchange-rate"),
       exchangeRateList: document.getElementById("exchange-rate-list"),
       settingsLearnedInfo: document.getElementById("settings-learned-info"),
@@ -1528,10 +1541,36 @@
         .filter(Boolean);
     }
 
+    function normalizeRateName(raw) {
+      return String(raw || "")
+        .replace(/^[#＃\s]+/, "")
+        .trim();
+    }
+
+    /**
+     * レシートの実効タグ一覧を返す（手動タグ ＋ 該当為替レート期間の出張名を自動連動）
+     * 為替レート設定の出張名や期間を後から変更した場合も即座に全画面・書き出しへ反映される
+     */
+    function getEffectiveTags(r) {
+      if (!r) return [];
+      const tags = parseTags(r.tripTag);
+      const cur = getReceiptCurrency(r);
+      if (cur !== "JPY") {
+        const matched = findMatchingExchangeRate(cur, r.date);
+        if (matched && matched.name) {
+          const autoName = normalizeRateName(matched.name);
+          if (autoName && !tags.includes(autoName)) {
+            tags.push(autoName);
+          }
+        }
+      }
+      return tags;
+    }
+
     function isOverseasReceipt(r) {
       if (!r) return false;
       if (getReceiptCurrency(r) !== "JPY") return true;
-      return parseTags(r.tripTag).includes("海外");
+      return getEffectiveTags(r).includes("海外");
     }
 
     function getCreatedTimestamp(r) {
@@ -2116,7 +2155,7 @@
       const set = new Set();
       receipts.forEach((r) => {
         if (isErrorReceipt(r)) return;
-        parseTags(r.tripTag).forEach((t) => set.add(t));
+        getEffectiveTags(r).forEach((t) => set.add(t));
       });
       return Array.from(set);
     }
@@ -2143,9 +2182,10 @@
         }
         if (selectedPaymentFilter !== "ALL" && r.paymentGroup !== selectedPaymentFilter) return false;
         if (selectedCategoryFilter !== "ALL" && r.category !== selectedCategoryFilter) return false;
-        if (selectedTripTag !== "ALL" && !parseTags(r.tripTag).includes(selectedTripTag)) return false;
+        if (selectedTripTag !== "ALL" && !getEffectiveTags(r).includes(selectedTripTag)) return false;
         if (q) {
-          const hay = `${r.store || ""} ${r.memo || ""} ${r.tripTag || ""} ${r.invoiceNumber || ""} ${r.category || ""} ${r.currency || "JPY"}`.toLowerCase();
+          const effTags = getEffectiveTags(r).join(" ");
+          const hay = `${r.store || ""} ${r.memo || ""} ${effTags} ${r.invoiceNumber || ""} ${r.category || ""} ${r.currency || "JPY"}`.toLowerCase();
           if (!hay.includes(q)) return false;
         }
         return true;
@@ -2361,8 +2401,14 @@
           .map((r) => {
             const errFlag = isErrorReceipt(r);
             const scopeInfo = SCOPE_META[r.expenseScope] || SCOPE_META.BUSINESS;
-            const tagsHtml = parseTags(r.tripTag)
-              .map((t) => `<span class="inline-block px-1.5 py-0.5 rounded bg-sky-50 text-sky-800 text-[10px] font-bold">#${escapeHtml(t)}</span>`)
+            const matchedRate = getReceiptCurrency(r) !== "JPY" ? findMatchingExchangeRate(getReceiptCurrency(r), r.date) : null;
+            const autoRateName = matchedRate && matchedRate.name ? normalizeRateName(matchedRate.name) : "";
+            const tagsHtml = getEffectiveTags(r)
+              .map((t) => {
+                const isAuto = autoRateName && t === autoRateName;
+                const cls = isAuto ? "bg-amber-50 text-amber-900 border border-amber-200" : "bg-sky-50 text-sky-800";
+                return `<span class="inline-block px-1.5 py-0.5 rounded ${cls} text-[10px] font-bold">#${escapeHtml(t)}</span>`;
+              })
               .join(" ");
             return `<tr data-id="${escapeHtml(r.id)}" class="receipt-row hover:bg-canvas/70 transition cursor-pointer ${errFlag ? "bg-rose-50/50" : ""}">
               <td class="py-2.5 pl-4 pr-2 whitespace-nowrap">
@@ -2401,8 +2447,14 @@
                 : r.paymentGroup === "TAX"
                   ? "bg-amber-50 text-amber-800"
                   : "bg-emerald-50 text-emerald-800";
-            const tagsHtml = parseTags(r.tripTag)
-              .map((t) => `<span class="px-2 py-0.5 rounded-lg bg-sky-50 text-sky-800 text-[10px] font-bold">#${escapeHtml(t)}</span>`)
+            const matchedRate = getReceiptCurrency(r) !== "JPY" ? findMatchingExchangeRate(getReceiptCurrency(r), r.date) : null;
+            const autoRateName = matchedRate && matchedRate.name ? normalizeRateName(matchedRate.name) : "";
+            const tagsHtml = getEffectiveTags(r)
+              .map((t) => {
+                const isAuto = autoRateName && t === autoRateName;
+                const cls = isAuto ? "bg-amber-50 text-amber-900 border border-amber-200" : "bg-sky-50 text-sky-800";
+                return `<span class="px-2 py-0.5 rounded-lg ${cls} text-[10px] font-bold">#${escapeHtml(t)}</span>`;
+              })
               .join("");
 
             return `<article data-id="${escapeHtml(r.id)}" class="receipt-card rounded-2xl bg-surface border ${errFlag ? "border-rose-300 bg-rose-50/40" : "border-borderWarm"} p-3.5 shadow-2xs hover:border-forest-300 transition cursor-pointer">
@@ -2495,48 +2547,74 @@
         { key: "CASH_QR", label: "💴 現金・QR", bar: "bg-forest-700" },
         { key: "TAX", label: "🏛 税金関係", bar: "bg-amber-500" }
       ]
-        .map((item) => {
-          const val = byGroup[item.key];
+        .map((g) => {
+          const val = byGroup[g.key] || 0;
           const pct = Math.round((val / safeDenom) * 100);
           return `<div class="space-y-1">
-            <div class="flex items-center justify-between text-xs font-bold">
-              <span class="text-slate-700">${item.label}</span>
-              <span class="text-slate-900">${formatYen(val)} <span class="text-slate-400 font-semibold">(${pct}%)</span></span>
+            <div class="flex items-center justify-between text-xs font-extrabold text-slate-800">
+              <span>${g.label}</span>
+              <span>${formatYen(val)} <span class="text-slate-400 font-semibold">(${pct}%)</span></span>
             </div>
-            <div class="h-2 rounded-full bg-canvas overflow-hidden">
-              <div class="h-full rounded-full ${item.bar}" style="width:${pct}%"></div>
+            <div class="w-full h-2.5 rounded-full bg-canvas overflow-hidden">
+              <div class="h-full rounded-full ${g.bar}" style="width:${pct}%"></div>
             </div>
           </div>`;
         })
         .join("");
 
-      const sortedCats = Object.entries(byCategory).sort((a, b) => b[1] - a[1]);
+      const catEntries = Object.entries(byCategory).sort((a, b) => b[1] - a[1]);
       el.analyticsCategoryList.innerHTML =
-        sortedCats.length === 0
+        catEntries.length === 0
           ? `<p class="text-xs text-slate-400">集計対象のデータがありません</p>`
-          : sortedCats
+          : catEntries
               .map(([cat, val]) => {
                 const pct = Math.round((val / safeDenom) * 100);
                 return `<div class="space-y-1">
-                  <div class="flex items-center justify-between text-xs font-bold">
-                    <span class="text-slate-700">${escapeHtml(cat)}</span>
-                    <span class="text-slate-900">${formatYen(val)} <span class="text-slate-400 font-semibold">(${pct}%)</span></span>
+                  <div class="flex items-center justify-between text-xs font-bold text-slate-800">
+                    <span>${escapeHtml(cat)}</span>
+                    <span>${formatYen(val)} <span class="text-slate-400">(${pct}%)</span></span>
                   </div>
-                  <div class="h-1.5 rounded-full bg-canvas overflow-hidden">
+                  <div class="w-full h-2 rounded-full bg-canvas overflow-hidden">
                     <div class="h-full rounded-full bg-forest-700" style="width:${pct}%"></div>
                   </div>
                 </div>`;
               })
               .join("");
 
-      el.analyticsTaxGrid.innerHTML = Object.entries(byTax)
-        .map(([rate, val]) => {
-          return `<div class="rounded-2xl bg-canvas border border-borderWarm p-3 text-center">
-            <p class="text-[11px] font-bold text-slate-500">${escapeHtml(rate)}</p>
-            <p class="text-sm font-extrabold text-slate-900 mt-1">${formatYen(val)}</p>
+      el.analyticsTaxGrid.innerHTML = ["10%", "8%", "混在", "非課税", "対象外"]
+        .map((tr) => {
+          return `<div class="rounded-2xl bg-canvas border border-borderWarm p-3">
+            <p class="text-[11px] font-bold text-slate-500">${escapeHtml(tr)}</p>
+            <p class="text-sm font-extrabold text-slate-900 mt-1">${formatYen(byTax[tr] || 0)}</p>
           </div>`;
         })
         .join("");
+    }
+
+    function resetRateForm() {
+      editingRateId = "";
+      if (el.rateName) el.rateName.value = "";
+      if (el.rateValue) el.rateValue.value = "";
+      if (el.btnCancelEditRate) el.btnCancelEditRate.classList.add("hidden");
+      if (el.btnAddExchangeRate) {
+        el.btnAddExchangeRate.textContent = "＋ この期間レートを追加する";
+      }
+      renderExchangeRateList();
+    }
+
+    function startEditExchangeRate(ruleId) {
+      const rule = exchangeRates.find((r) => r.id === ruleId);
+      if (!rule) return;
+      editingRateId = rule.id;
+      el.rateName.value = rule.name || "";
+      el.rateCurrency.value = CURRENCY_META[rule.currency] ? rule.currency : "USD";
+      el.rateValue.value = rule.rate;
+      el.rateStart.value = rule.startDate;
+      el.rateEnd.value = rule.endDate;
+      el.btnCancelEditRate.classList.remove("hidden");
+      el.btnAddExchangeRate.textContent = "この期間レートを更新する";
+      renderExchangeRateList();
+      el.rateName.focus();
     }
 
     function renderExchangeRateList() {
@@ -2548,19 +2626,38 @@
       el.exchangeRateList.innerHTML = exchangeRates
         .map((rule) => {
           const sym = getCurrencySymbol(rule.currency);
-          return `<div class="rounded-xl bg-surface border border-borderWarm px-3 py-2 flex items-center justify-between gap-2">
+          const isEditing = editingRateId === rule.id;
+          const borderCls = isEditing ? "border-2 border-forest-700 bg-forest-50/40" : "border border-borderWarm bg-surface";
+          const nameBadge = rule.name
+            ? `<span class="inline-block px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-[10px] font-extrabold text-amber-900 mr-1.5">#${escapeHtml(rule.name)}</span>`
+            : "";
+          return `<div class="rounded-xl ${borderCls} px-3 py-2.5 flex items-center justify-between gap-2">
             <div class="min-w-0">
-              <p class="text-xs font-extrabold text-slate-900">1 ${escapeHtml(rule.currency)} (${escapeHtml(sym)}) = ¥${escapeHtml(rule.rate)}</p>
-              <p class="text-[11px] text-slate-500">${escapeHtml(rule.startDate)} 〜 ${escapeHtml(rule.endDate)}</p>
+              <div class="flex flex-wrap items-center gap-y-1">
+                ${nameBadge}
+                <p class="text-xs font-extrabold text-slate-900">1 ${escapeHtml(rule.currency)} (${escapeHtml(sym)}) = ¥${escapeHtml(rule.rate)}</p>
+              </div>
+              <p class="text-[11px] text-slate-500 mt-0.5">${escapeHtml(rule.startDate)} 〜 ${escapeHtml(rule.endDate)}</p>
             </div>
-            <button type="button" data-delete-rate="${escapeHtml(rule.id)}" class="btn-delete-rate px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-xs font-bold text-rose-700 shrink-0">削除</button>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button type="button" data-edit-rate="${escapeHtml(rule.id)}" class="btn-edit-rate px-2.5 py-1 rounded-lg bg-forest-50 hover:bg-forest-100 border border-forest-200 text-xs font-bold text-forest-900">編集</button>
+              <button type="button" data-delete-rate="${escapeHtml(rule.id)}" class="btn-delete-rate px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-xs font-bold text-rose-700">削除</button>
+            </div>
           </div>`;
         })
         .join("");
 
+      el.exchangeRateList.querySelectorAll(".btn-edit-rate").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          startEditExchangeRate(btn.dataset.editRate);
+        });
+      });
+
       el.exchangeRateList.querySelectorAll(".btn-delete-rate").forEach((btn) => {
         btn.addEventListener("click", () => {
-          exchangeRates = exchangeRates.filter((r) => r.id !== btn.dataset.deleteRate);
+          const targetId = btn.dataset.deleteRate;
+          exchangeRates = exchangeRates.filter((r) => r.id !== targetId);
+          if (editingRateId === targetId) resetRateForm();
           saveExchangeRates();
           renderAll();
           updateEditorCurrencyUI();
@@ -2693,10 +2790,12 @@
           jpyOverride: el.fieldJpyOverride.value.trim()
         };
         const m = resolveReceiptMoney(tempRec);
+        const matchedRule = findMatchingExchangeRate(cur, el.fieldDate.value);
+        const tripSuffix = matchedRule && matchedRule.name ? ` / 自動タグ: #${matchedRule.name}` : "";
         if (m.status === "OVERRIDE") {
-          el.editorRatePreview.textContent = `確定円額を優先適用：${formatYen(m.jpyAmount)}（元額 ${m.origFormatted}）`;
+          el.editorRatePreview.textContent = `確定円額を優先適用：${formatYen(m.jpyAmount)}（元額 ${m.origFormatted}${tripSuffix}）`;
         } else if (m.status === "RATE") {
-          el.editorRatePreview.textContent = `期間レート適用（@${m.rate}円）：${m.origFormatted} → ${formatYen(m.jpyAmount)}`;
+          el.editorRatePreview.textContent = `期間レート適用（@${m.rate}円${tripSuffix}）：${m.origFormatted} → ${formatYen(m.jpyAmount)}`;
         } else {
           el.editorRatePreview.textContent = `該当する期間レートが未登録です（設定または確定円額を入力してください）`;
         }
@@ -3020,11 +3119,9 @@
         .filter((r) => {
           if (isErrorReceipt(r)) return false;
           if (r.expenseScope === "PERSONAL") return false;
-
           const overseas = isOverseasReceipt(r);
           if (exportRegion === "DOMESTIC" && overseas) return false;
           if (exportRegion === "OVERSEAS" && !overseas) return false;
-
           if (exportStartDate || exportEndDate) {
             const d = normalizeDateString(r.date);
             if (!d) return false;
@@ -3033,13 +3130,21 @@
           } else if (exportMonth !== "ALL") {
             if (String(r.date || "").slice(0, 7) !== exportMonth) return false;
           }
-
-          if (exportTripTag !== "ALL" && !parseTags(r.tripTag).includes(exportTripTag)) return false;
+          if (exportTripTag !== "ALL" && !getEffectiveTags(r).includes(exportTripTag)) return false;
           if (exportRegion === "OVERSEAS" && exportCurrency !== "ALL" && getReceiptCurrency(r) !== exportCurrency) return false;
           if (forceGroup !== "ALL" && r.paymentGroup !== forceGroup) return false;
           return true;
         })
         .sort((a, b) => String(a.date || "").localeCompare(String(b.date || "")));
+    }
+
+    function getSelectedQuickRateRule() {
+      if (exportRegion !== "OVERSEAS" || !exportStartDate || !exportEndDate || exportCurrency === "ALL") return null;
+      return (
+        exchangeRates.find(
+          (r) => r.startDate === exportStartDate && r.endDate === exportEndDate && r.currency === exportCurrency
+        ) || null
+      );
     }
 
     function populateExportFilterOptions() {
@@ -3075,8 +3180,9 @@
             const cls = active
               ? "bg-forest-800 text-white border-forest-800"
               : "bg-amber-50 hover:bg-amber-100 text-amber-950 border-amber-300";
+            const namePrefix = rule.name ? `✈️ ${escapeHtml(rule.name)}：` : "";
             return `<button type="button" data-quick-rate-id="${escapeHtml(rule.id)}" class="export-quick-rate-btn shrink-0 px-2.5 py-1 rounded-full border text-[11px] font-extrabold transition ${cls}">
-              ${escapeHtml(rule.startDate.slice(0, 4))}/${escapeHtml(shortStart)}〜${escapeHtml(shortEnd)} (${escapeHtml(rule.currency)} @¥${escapeHtml(rule.rate)})
+              ${namePrefix}${escapeHtml(rule.startDate.slice(0, 4))}/${escapeHtml(shortStart)}〜${escapeHtml(shortEnd)} (${escapeHtml(rule.currency)} @¥${escapeHtml(rule.rate)})
             </button>`;
           })
           .join("");
@@ -3089,6 +3195,7 @@
             exportStartDate = rule.startDate;
             exportEndDate = rule.endDate;
             exportCurrency = rule.currency;
+            exportTripTag = rule.name ? normalizeRateName(rule.name) : "ALL";
             syncExportModalUI();
           });
         });
@@ -3099,6 +3206,10 @@
 
     function buildExportConditionSummary() {
       const parts = [REGION_LABELS[exportRegion] || "すべて"];
+      const matchedQuick = getSelectedQuickRateRule();
+      if (matchedQuick && matchedQuick.name && exportTripTag === "ALL") {
+        parts.push(`#${matchedQuick.name}`);
+      }
       if (exportStartDate || exportEndDate) {
         parts.push(`${exportStartDate || "指定なし"}〜${exportEndDate || "指定なし"}`);
       } else if (exportMonth !== "ALL") {
@@ -3181,7 +3292,9 @@
       } else if (exportMonth !== "ALL") {
         periodSlug = exportMonth.replace(/-/g, "");
       }
-      const tagSlug = exportTripTag !== "ALL" ? `_${exportTripTag}` : "";
+      const matchedQuick = getSelectedQuickRateRule();
+      const effectiveName = exportTripTag !== "ALL" ? exportTripTag : (matchedQuick?.name || "");
+      const tagSlug = effectiveName ? `_${effectiveName}` : "";
       return `ReciLog_${regionSlug}_${groupSlug}_${periodSlug}${tagSlug}.${ext}`;
     }
 
@@ -3193,13 +3306,16 @@
     function buildCsvRowForReceipt(r) {
       const m = resolveReceiptMoney(r);
       const amountOut = m.jpyAmount !== null ? m.jpyAmount : "";
+      const effTags = getEffectiveTags(r);
+      const matchedRate = m.currency !== "JPY" ? findMatchingExchangeRate(m.currency, r.date) : null;
+      const rateNamePart = matchedRate && matchedRate.name ? ` / ${matchedRate.name}` : "";
       let memoOut = r.memo || "";
       if (m.currency !== "JPY") {
         const note =
           m.status === "RATE"
-            ? `[外貨: ${m.origFormatted} @${m.rate}]`
+            ? `[外貨: ${m.origFormatted} @${m.rate}${rateNamePart}]`
             : m.status === "OVERRIDE"
-              ? `[外貨: ${m.origFormatted} 確定額]`
+              ? `[外貨: ${m.origFormatted} 確定額${rateNamePart}]`
               : `[外貨: ${m.origFormatted} (未換算)]`;
         memoOut = memoOut ? `${memoOut} ${note}` : note;
       }
@@ -3213,7 +3329,7 @@
         r.paymentMethod,
         r.invoiceNumber || "",
         SCOPE_META[r.expenseScope]?.label?.replace(/^[^\s]+\s/, "") || "仕事",
-        r.tripTag || "",
+        effTags.join(" "),
         memoOut
       ]
         .map(csvCell)
@@ -3326,7 +3442,7 @@
           ? `<div style="margin-top:2mm; padding:2mm 3mm; background:#f8fafc; border:0.5px solid #cbd5e1; border-radius:4px; font-size:8.5px; color:#334155;">
               <strong>適用為替レート：</strong>
               ${Array.from(usedRates.values())
-                .map((r) => `1 ${escapeHtml(r.currency)} = ¥${escapeHtml(r.rate)}（${escapeHtml(r.startDate)}〜${escapeHtml(r.endDate)}）`)
+                .map((r) => `${r.name ? `[${escapeHtml(r.name)}] ` : ""}1 ${escapeHtml(r.currency)} = ¥${escapeHtml(r.rate)}（${escapeHtml(r.startDate)}〜${escapeHtml(r.endDate)}）`)
                 .join(" ／ ")}
             </div>`
           : "";
@@ -3371,13 +3487,14 @@
                     ${r.imageDataUrl ? `<img src="${escapeHtml(r.imageDataUrl)}" style="max-height:18mm; max-width:16mm; object-fit:contain; display:block; margin:0 auto; border:0.3px solid #cbd5e1;" />` : `<span style="font-size:7.5px; color:#94a3b8;">なし</span>`}
                   </td>`
                 : "";
+              const effTags = getEffectiveTags(r);
               return `<tr style="page-break-inside:avoid; break-inside:avoid;">
                 ${thumbCell}
                 <td style="padding:1.8mm 2mm; border-bottom:0.5px solid #e2e8f0; white-space:nowrap;">${escapeHtml(r.date)}</td>
                 <td style="padding:1.8mm 2mm; border-bottom:0.5px solid #e2e8f0;">
                   <strong>${escapeHtml(r.store || "店名未入力")}</strong>
                   ${r.memo ? `<br/><span style="font-size:7.5px; color:#64748b;">${escapeHtml(r.memo)}</span>` : ""}
-                  ${r.tripTag ? `<span style="font-size:7.5px; color:#0369a1; margin-left:4px;">#${escapeHtml(r.tripTag)}</span>` : ""}
+                  ${effTags.length > 0 ? `<span style="font-size:7.5px; color:#0369a1; margin-left:4px;">${effTags.map((t) => `#${escapeHtml(t)}`).join(" ")}</span>` : ""}
                 </td>
                 <td style="padding:1.8mm 2mm; border-bottom:0.5px solid #e2e8f0; white-space:nowrap;">${escapeHtml(r.category)}</td>
                 <td style="padding:1.8mm 2mm; border-bottom:0.5px solid #e2e8f0; white-space:nowrap;">${escapeHtml(r.paymentMethod)}<br/><span style="font-size:7.5px; color:#64748b;">${escapeHtml(r.taxRate)}</span></td>
@@ -3582,47 +3699,46 @@
       el.fieldGeminiApikey.value = apiKey;
       syncApikeyBadge();
       updateLearnedStatsUI();
-      renderExchangeRateList();
+      resetRateForm();
       el.resetConfirmPanel.classList.add("hidden");
       el.fieldResetConfirmText.value = "";
       el.btnExecuteResetAll.disabled = true;
       el.modalAccount.classList.remove("hidden");
       if (scrollToRates && el.exchangeRateSection) {
-        setTimeout(() => el.exchangeRateSection.scrollIntoView({ behavior: "smooth", block: "start" }), 100);
-      }
-    }
-
-    function switchMainTab(tab) {
-      if (tab === "analytics") {
-        el.viewList.classList.add("hidden");
-        el.viewAnalytics.classList.remove("hidden");
-        el.navList.className = "min-h-[36px] px-2 sm:px-2.5 rounded-xl bg-surface hover:bg-borderWarm/70 border border-borderWarm text-slate-700 text-[11px] sm:text-xs font-bold transition";
-        el.navAnalytics.className = "min-h-[36px] px-2 sm:px-2.5 rounded-xl bg-forest-800 text-white text-[11px] sm:text-xs font-extrabold transition";
-      } else {
-        el.viewAnalytics.classList.add("hidden");
-        el.viewList.classList.remove("hidden");
-        el.navAnalytics.className = "min-h-[36px] px-2 sm:px-2.5 rounded-xl bg-surface hover:bg-borderWarm/70 border border-borderWarm text-slate-700 text-[11px] sm:text-xs font-bold transition";
-        el.navList.className = "min-h-[36px] px-2 sm:px-2.5 rounded-xl bg-forest-800 text-white text-[11px] sm:text-xs font-extrabold transition";
+        setTimeout(() => {
+          el.exchangeRateSection.scrollIntoView({ behavior: "smooth", block: "start" });
+        }, 100);
       }
     }
 
     function bindEvents() {
-      // ヘッダー操作
-      el.navList.addEventListener("click", () => switchMainTab("list"));
-      el.navAnalytics.addEventListener("click", () => switchMainTab("analytics"));
+      // 上部ナビゲーション（一覧・集計・入出力・+手動・⚙）
+      el.navList.addEventListener("click", () => {
+        el.viewList.classList.remove("hidden");
+        el.viewAnalytics.classList.add("hidden");
+        el.navList.className = "min-h-[36px] px-2 sm:px-2.5 rounded-xl bg-forest-800 text-white text-[11px] sm:text-xs font-extrabold transition";
+        el.navAnalytics.className = "min-h-[36px] px-2 sm:px-2.5 rounded-xl bg-surface hover:bg-borderWarm/70 border border-borderWarm text-slate-700 text-[11px] sm:text-xs font-bold transition";
+      });
+
+      el.navAnalytics.addEventListener("click", () => {
+        el.viewList.classList.add("hidden");
+        el.viewAnalytics.classList.remove("hidden");
+        el.navAnalytics.className = "min-h-[36px] px-2 sm:px-2.5 rounded-xl bg-forest-800 text-white text-[11px] sm:text-xs font-extrabold transition";
+        el.navList.className = "min-h-[36px] px-2 sm:px-2.5 rounded-xl bg-surface hover:bg-borderWarm/70 border border-borderWarm text-slate-700 text-[11px] sm:text-xs font-bold transition";
+        renderAnalytics();
+      });
+
       el.navExport.addEventListener("click", () => {
-        exportMonth = selectedMonth;
         syncExportModalUI();
         el.modalExport.classList.remove("hidden");
       });
+
       el.btnManualAdd.addEventListener("click", () => openEditorForNew());
       el.btnAccount.addEventListener("click", () => openSettingsModal(false));
-
-      // サマリーカードの未換算バッジからレート設定へジャンプ
       el.summaryUnconvertedBadge.addEventListener("click", () => openSettingsModal(true));
       el.btnEditorOpenRates.addEventListener("click", () => openSettingsModal(true));
 
-      // メイン撮影ボタン＆連続スキャン次撮影ボタン
+      // 写真撮影・追加ボタン
       const triggerPhotoPicker = (target) => {
         pendingPhotoTarget = target;
         el.inputReceiptPhoto.value = "";
@@ -3635,16 +3751,19 @@
       el.inputReceiptPhoto.addEventListener("change", async () => {
         const files = Array.from(el.inputReceiptPhoto.files || []);
         if (files.length === 0) return;
+
         if (pendingPhotoTarget === "editor") {
           try {
-            const compressed = await compressImageFile(files[0], STORAGE_IMAGE_MAX_DIM, STORAGE_IMAGE_QUALITY);
-            setEditorImage(compressed);
-            saveDraftToStorage();
+            const ocrUrl = await compressImageFile(files[0], OCR_IMAGE_MAX_DIM, OCR_IMAGE_QUALITY);
+            const storageUrl = await compressDataUrl(ocrUrl, STORAGE_IMAGE_MAX_DIM, STORAGE_IMAGE_QUALITY);
+            setEditorImage(storageUrl);
+            showToast("画像をセットしました。「AIで再読み取り」で解析できます", "info");
           } catch (err) {
             showToast("画像の読み込みに失敗しました", "error");
           }
           return;
         }
+
         if (bgScanEnabled || files.length > 1) {
           enqueueBgScanFiles(files);
         } else {
@@ -3973,6 +4092,7 @@
       });
       el.btnDoExportCsvAll.addEventListener("click", () => exportCsvHybrid("ALL"));
       el.btnDoExportPdfAll.addEventListener("click", () => exportPdfHybrid("ALL"));
+
       document.querySelectorAll(".btn-export-indiv").forEach((btn) => {
         btn.addEventListener("click", () => {
           const group = btn.dataset.indivGroup || "ALL";
@@ -3990,22 +4110,33 @@
         el.inputRestoreJson.value = "";
         el.inputRestoreJson.click();
       });
-      el.inputRestoreJson.addEventListener("change", async () => {
+      el.inputRestoreJson.addEventListener("change", () => {
         const file = el.inputRestoreJson.files?.[0];
-        if (file) await restoreDataFromJsonFile(file);
+        if (file) restoreDataFromJsonFile(file);
       });
 
-      // 設定モーダル
-      el.btnAccountClose.addEventListener("click", () => el.modalAccount.classList.add("hidden"));
+      // 設定モーダル（APIキー保存・閉じる）
+      el.btnAccountClose.addEventListener("click", () => {
+        el.modalAccount.classList.add("hidden");
+      });
       el.btnSaveApikey.addEventListener("click", () => {
         apiKey = el.fieldGeminiApikey.value.trim();
-        try { localStorage.setItem(API_KEY_STORAGE_KEY, apiKey); } catch (e) {}
+        try {
+          if (apiKey) {
+            localStorage.setItem(API_KEY_STORAGE_KEY, apiKey);
+          } else {
+            localStorage.removeItem(API_KEY_STORAGE_KEY);
+          }
+        } catch (e) {}
         syncApikeyBadge();
-        showToast("APIキーを保存しました", "success");
+        showToast(apiKey ? "APIキーを保存しました" : "APIキーをクリアしました", "success");
       });
 
-      // 期間ごとの為替レート追加
-      el.btnAddExchangeRate.addEventListener("click", () => {
+      // 期間ごとの為替レート追加・更新（出張名の自動連動含む）
+      el.btnCancelEditRate.addEventListener("click", resetRateForm);
+
+      el.btnAddExchangeRate.addEventListener("click", async () => {
+        const name = normalizeRateName(el.rateName.value);
         const currency = el.rateCurrency.value;
         const rate = parseFloat(el.rateValue.value);
         const startDate = normalizeDateString(el.rateStart.value);
@@ -4024,18 +4155,58 @@
           return;
         }
 
-        exchangeRates.push({
-          id: generateId("fx"),
-          currency,
-          startDate,
-          endDate,
-          rate
-        });
-        saveExchangeRates();
-        el.rateValue.value = "";
-        renderAll();
-        updateEditorCurrencyUI();
-        showToast(`${currency}（${startDate}〜${endDate} @${rate}円）を追加し、自動再計算しました`, "success");
+        if (editingRateId) {
+          const idx = exchangeRates.findIndex((r) => r.id === editingRateId);
+          if (idx >= 0) {
+            const oldRule = exchangeRates[idx];
+            const oldName = normalizeRateName(oldRule.name || "");
+            exchangeRates[idx] = {
+              ...oldRule,
+              name,
+              currency,
+              startDate,
+              endDate,
+              rate
+            };
+
+            // 既存の該当外貨レシートに古い出張名が手動タグとして入っていた場合も新しい名前に連動更新
+            if (oldName && oldName !== name) {
+              for (const rec of receipts) {
+                if (getReceiptCurrency(rec) === oldRule.currency) {
+                  const tags = parseTags(rec.tripTag);
+                  if (tags.includes(oldName)) {
+                    const updated = tags
+                      .map((t) => (t === oldName ? name : t))
+                      .filter(Boolean);
+                    rec.tripTag = Array.from(new Set(updated)).join(" ");
+                    await putReceiptToDB(rec);
+                  }
+                }
+              }
+            }
+          }
+          saveExchangeRates();
+          resetRateForm();
+          renderAll();
+          updateEditorCurrencyUI();
+          const label = name ? `「${name}」` : currency;
+          showToast(`${label}（${startDate}〜${endDate} @${rate}円）を更新し、全レシートへ連動反映しました`, "success");
+        } else {
+          exchangeRates.push({
+            id: generateId("fx"),
+            name,
+            currency,
+            startDate,
+            endDate,
+            rate
+          });
+          saveExchangeRates();
+          resetRateForm();
+          renderAll();
+          updateEditorCurrencyUI();
+          const label = name ? `「${name}」` : currency;
+          showToast(`${label}（${startDate}〜${endDate} @${rate}円）を追加し、自動再計算＆タグ連携しました`, "success");
+        }
       });
 
       // 自己学習辞書
