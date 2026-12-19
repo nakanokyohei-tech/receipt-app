@@ -8,7 +8,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="ReciLog" />
   <meta name="theme-color" content="#1B4332" />
-  <meta name="app-version" content="2.5" />
+  <meta name="app-version" content="2.6" />
   <title>ReciLog：レシログ</title>
   <script>
     // iPhoneホーム画面用専用アイコン（apple-touch-icon & favicon）を180x180px PNGで自動生成
@@ -752,7 +752,7 @@
             <label for="field-gemini-apikey" class="text-xs font-extrabold text-slate-800">Gemini APIキー設定</label>
             <span id="apikey-status-badge" class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-600">未設定</span>
           </div>
-          <p class="text-[11px] text-slate-500 leading-relaxed">Google AI Studioで発行したAPIキーを入力すると、AI自動読み取り（gemini-2.5-flash）が使えます。</p>
+          <p class="text-[11px] text-slate-500 leading-relaxed">Google AI Studioで発行したAPIキーを入力すると、最速AI自動読み取り（gemini-2.5-flash-lite）が使えます。</p>
           <div class="flex items-center gap-2">
             <input id="field-gemini-apikey" type="password" placeholder="AIza..." autocomplete="off" class="flex-1 min-h-[44px] px-3.5 py-2 rounded-xl bg-canvas border border-borderWarm text-sm font-mono text-slate-800 focus:outline-none focus:ring-2 focus:ring-forest-600/25 focus:border-forest-600" />
             <button id="btn-save-apikey" type="button" class="min-h-[44px] px-4 rounded-xl bg-forest-800 hover:bg-forest-900 text-white text-xs font-extrabold shrink-0 transition">保存</button>
@@ -810,7 +810,7 @@
         <div class="pt-3 border-t border-borderWarm flex items-center justify-between gap-3">
           <div class="min-w-0">
             <p class="text-xs font-extrabold text-slate-800">自己学習辞書・AIモデル</p>
-            <p id="settings-learned-info" class="text-[11px] text-slate-500 mt-0.5">学習済み店舗: 0店 / モデル: gemini-2.5-flash</p>
+            <p id="settings-learned-info" class="text-[11px] text-slate-500 mt-0.5">学習済み店舗: 0店 / モデル: gemini-2.5-flash-lite</p>
           </div>
           <div class="flex items-center gap-1.5 shrink-0">
             <button id="btn-reset-learned" type="button" class="min-h-[38px] px-2.5 rounded-xl bg-canvas hover:bg-forest-50 border border-borderWarm text-[11px] font-bold text-slate-700 transition">再学習</button>
@@ -841,7 +841,7 @@
           <div class="min-w-0">
             <div class="flex items-center gap-2">
               <p class="text-xs font-extrabold text-slate-800">アプリの更新（バージョン管理）</p>
-              <span id="settings-app-version" class="px-2 py-0.5 rounded-full bg-forest-50 border border-forest-200 text-[10px] font-extrabold text-forest-800">v2.5</span>
+              <span id="settings-app-version" class="px-2 py-0.5 rounded-full bg-forest-50 border border-forest-200 text-[10px] font-extrabold text-forest-800">v2.6</span>
             </div>
             <p class="text-[11px] text-slate-500 mt-0.5">キャッシュを回避して最新版を読み込みます（データやAPIキーは消えません）</p>
           </div>
@@ -921,7 +921,7 @@
     // =========================================================================
     // 1. 定数・通貨定義・設定
     // =========================================================================
-    const APP_VERSION = "2.5";
+    const APP_VERSION = "2.6";
     const DB_NAME = "ReceiptManagerDB_v1";
     const DB_VERSION = 2;
     const STORE_RECEIPTS = "receipts";
@@ -932,6 +932,7 @@
     const DOCK_OFFSET_STORAGE_KEY = "receipt_manager_dock_offset_v1";
     const LEARNED_RULES_STORAGE_KEY = "receipt_manager_learned_rules_v1";
     const CACHED_MODEL_STORAGE_KEY = "receipt_manager_cached_model_v4";
+    const MODEL_CACHE_VERSION_KEY = "receipt_manager_model_cache_ver_v1";
     const BG_SCAN_MODE_STORAGE_KEY = "receipt_manager_bg_scan_mode_v1";
     const COMPLETED_MONTHS_STORAGE_KEY = "receipt_manager_completed_months_v1";
     const EXCHANGE_RATES_STORAGE_KEY = "receipt_manager_exchange_rates_v1";
@@ -942,8 +943,8 @@
     const STORAGE_IMAGE_QUALITY = 0.60;
 
     const DEFAULT_MODEL_CANDIDATES = [
-      "gemini-2.5-flash",
       "gemini-2.5-flash-lite",
+      "gemini-2.5-flash",
       "gemini-3.8-flash"
     ];
 
@@ -1539,7 +1540,7 @@
         el.learnedCountPill.textContent = `🧠 学習 ${uniqueCount}店`;
       }
       if (el.settingsLearnedInfo) {
-        const modelText = cachedFastModel || "gemini-2.5-flash";
+        const modelText = cachedFastModel || "gemini-2.5-flash-lite";
         el.settingsLearnedInfo.textContent = `学習済み店舗: ${uniqueCount}店 / モデル: ${modelText}`;
       }
     }
@@ -3762,7 +3763,14 @@
           : "shrink-0 px-3 py-1 rounded-full bg-canvas border border-borderWarm text-slate-600 text-[11px] font-extrabold transition";
 
         const savedModel = localStorage.getItem(CACHED_MODEL_STORAGE_KEY) || "";
-        if (savedModel) cachedFastModel = savedModel;
+        const savedModelVer = localStorage.getItem(MODEL_CACHE_VERSION_KEY) || "";
+        if (savedModelVer !== APP_VERSION || !DEFAULT_MODEL_CANDIDATES.includes(savedModel)) {
+          cachedFastModel = "";
+          localStorage.removeItem(CACHED_MODEL_STORAGE_KEY);
+          localStorage.setItem(MODEL_CACHE_VERSION_KEY, APP_VERSION);
+        } else {
+          cachedFastModel = savedModel;
+        }
       } catch (e) {}
 
       syncApikeyBadge();
